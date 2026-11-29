@@ -55,8 +55,6 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
 
   // Recommendation Analytics State
   const [recommendationAnalytics, setRecommendationAnalytics] = useState(null);
-  const [allDistricts, setAllDistricts] = useState([]);
-  const [districtIntel, setDistrictIntel] = useState(null);
 
   // Loading indicator
   const [isLoading, setIsLoading] = useState(true);
@@ -65,14 +63,12 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   useEffect(() => {
     async function loadInitials() {
       try {
-        const [filtersRes, cadRes, districtsRes] = await Promise.all([
+        const [filtersRes, cadRes] = await Promise.all([
           api.getCropMonitoringFilters(),
-          api.getCropMonitoringBoundaries(),
-          api.getAllTnDistricts()
+          api.getCropMonitoringBoundaries()
         ]);
         setFilterOptions(filtersRes);
         setCadastralGeojson(cadRes);
-        setAllDistricts(districtsRes);
       } catch (err) {
         console.error("Error loading initial admin metadata:", err);
       }
@@ -100,22 +96,10 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
         ]);
 
         if (isMounted) {
-          const distObj = allDistricts.find((d) => d.district.toLowerCase() === (selectedFilters.district || '').toLowerCase());
-          if (distObj && (!markersRes.markers || markersRes.markers.length === 0)) {
-            setMarkersData({ ...markersRes, center: [distObj.lat, distObj.lon] });
-          } else {
-            setMarkersData(markersRes);
-          }
+          setMarkersData(markersRes);
           setOverviewData(overviewRes);
           setRecordsData(tableRes);
           setRecommendationAnalytics(recoAnalyticsRes);
-        }
-
-        if (selectedFilters.district && selectedFilters.district !== 'ALL') {
-          const intelRes = await api.getDistrictIntelligence(selectedFilters.district, null, selectedFilters.crop);
-          if (isMounted) setDistrictIntel(intelRes);
-        } else if (isMounted) {
-          setDistrictIntel(null);
         }
       } catch (err) {
         console.error("Failed fetching crop monitoring data:", err);
@@ -324,7 +308,6 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
         {/* 1. Cascading Geographic & Agronomic Filters */}
         <AdminFilterToolbar
           filterOptions={filterOptions}
-          allDistricts={allDistricts}
           selectedFilters={selectedFilters}
           onFilterChange={handleFilterChange}
           onResetFilters={handleResetFilters}
@@ -335,71 +318,6 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
           }}
           totalMatches={markersData.total_matches}
         />
-
-        {/* 1b. Multi-District Hybrid Intelligence Banner (DB-First + data.gov.in 1997+ Fallback) */}
-        {districtIntel && districtIntel.status === 'success' && (
-          <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  {districtIntel.district_info?.district} — Multi-District Agricultural Intelligence
-                </h3>
-                <p className="text-xs text-slate-500">
-                  LGD #{districtIntel.district_info?.lgd_code} • {districtIntel.district_info?.agro_zone} • DB-First + data.gov.in (1997+) &amp; Live Weather
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                38-District Hybrid Mode
-              </span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {Object.entries(districtIntel.categories || {}).map(([catKey, rec]) => (
-                <div key={catKey} className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold uppercase tracking-wider text-slate-700">{catKey.replace('_', ' ')}</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      rec.freshness === 'unavailable'
-                        ? 'bg-slate-200 text-slate-700'
-                        : rec.freshness === 'live'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}>
-                      {rec.freshness}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Source: <span className="font-semibold text-slate-700">{rec.source}</span>
-                    {rec.data_period ? ` • ${rec.data_period}` : ''}
-                  </p>
-                  {rec.freshness === 'unavailable' ? (
-                    <p className="text-slate-600">{rec.error_reason || rec.data?.message}</p>
-                  ) : catKey === 'weather' ? (
-                    <p className="text-slate-800 font-medium">
-                      {rec.data?.temperature_c}°C • {rec.data?.condition} • Humidity {rec.data?.humidity_pct}%
-                    </p>
-                  ) : catKey === 'crop_statistics' ? (
-                    <p className="text-slate-800 font-medium">
-                      {rec.data?.total_crop_records ?? rec.data?.records_count ?? 0} records
-                      {rec.data?.total_cultivated_area_acres ? ` • ${rec.data.total_cultivated_area_acres} acres` : ''}
-                    </p>
-                  ) : catKey === 'soil' ? (
-                    <p className="text-slate-800 font-medium">
-                      {rec.data?.soil_type} • pH {rec.data?.ph} ({rec.data?.ph_status})
-                    </p>
-                  ) : catKey === 'market_prices' ? (
-                    <p className="text-slate-800 font-medium">
-                      {rec.data?.modal_price || `${rec.data?.markets?.length || 0} markets`}
-                    </p>
-                  ) : (
-                    <p className="text-slate-800 font-medium">
-                      {rec.data?.layers ? `${rec.data.layers.filter((l) => l.available).length} active GIS layer(s)` : 'Validated'}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
 
         {/* 2. Interactive GIS Cadastral Map with Crop Symbols & Status Colors */}
         <div id="admin-crop-gis-map" className="space-y-2 scroll-mt-24">
