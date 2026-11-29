@@ -13,6 +13,7 @@ import AdminRecordDetailModal from './AdminRecordDetailModal';
 import AdminRecommendationInsights from './AdminRecommendationInsights';
 import AdminVoiceChatbot from './AdminVoiceChatbot';
 import AdminLandVerificationSection from './AdminLandVerificationSection';
+import AdminGeospatialAlertsSection from './AdminGeospatialAlertsSection';
 
 export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   // State for Filters
@@ -371,6 +372,9 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
 
         {/* 4b. GPS-Based Land Image Verification Section */}
         <AdminLandVerificationSection />
+
+        {/* 4c. Satellite Crop Health & Water Stress Alerts */}
+        <AdminGeospatialAlertsSection districtFilter={selectedFilters.district} />
 
         {/* 5. Crop Record Management Table */}
         <div className="space-y-2">

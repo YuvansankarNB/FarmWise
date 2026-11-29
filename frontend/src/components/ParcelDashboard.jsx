@@ -8,6 +8,7 @@ import SoilHealthCard from './SoilHealthCard';
 import SmartCropRecommendations from './SmartCropRecommendations';
 import DecisionTraceModal from './DecisionTraceModal';
 import PrintableTraceReport from './PrintableTraceReport';
+import SatelliteWaterIntelligence from './SatelliteWaterIntelligence';
 import { translations, tCrop, tStage, tStatus } from '../utils/translations';
 import { api, getMediaUrl, getCropSampleFallback } from '../services/api';
 
@@ -250,6 +251,11 @@ export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch
             lang={lang}
             activeParcel={parcel}
           />
+        </div>
+
+        {/* ─── SATELLITE CROP HEALTH & SMART WATER INTELLIGENCE ─── */}
+        <div id="satellite-water-intelligence" className="scroll-mt-6">
+          <SatelliteWaterIntelligence parcel={parcel} lang={lang} />
         </div>
 
         {/* Full-width Advisory & Nutrient Schedule Section */}

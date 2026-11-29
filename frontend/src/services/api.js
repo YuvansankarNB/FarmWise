@@ -1677,6 +1677,45 @@ If the question is in English, reply in English.`;
     }
   },
 
+  // ─── SATELLITE CROP HEALTH & WATER STRESS INTELLIGENCE ───
+  async getUnifiedGeospatialIntelligence(parcelId) {
+    try {
+      const res = await axios.get(`${API_BASE}/geospatial/parcel/${encodeURIComponent(parcelId)}/intelligence`, { timeout: 12000 });
+      return res.data;
+    } catch (e) {
+      console.warn("Failed fetching geospatial intelligence:", e);
+      return null;
+    }
+  },
+
+  async getWaterStressAlerts(district = 'ALL', status = 'ALL') {
+    try {
+      const params = new URLSearchParams();
+      if (district && district !== 'ALL') params.append('district', district);
+      if (status && status !== 'ALL') params.append('status', status);
+      const res = await axios.get(`${API_BASE}/water-stress/alerts?${params.toString()}`, { timeout: 8000 });
+      return res.data;
+    } catch (e) {
+      return { total: 0, alerts: [], audit_log: [] };
+    }
+  },
+
+  async updateWaterStressAlert(alertId, payload) {
+    const res = await axios.put(`${API_BASE}/water-stress/alerts/${encodeURIComponent(alertId)}`, payload, { timeout: 8000 });
+    return res.data;
+  },
+
+  async getWaterStressAnalytics(district = 'ALL') {
+    try {
+      const params = new URLSearchParams();
+      if (district && district !== 'ALL') params.append('district', district);
+      const res = await axios.get(`${API_BASE}/water-stress/analytics?${params.toString()}`, { timeout: 8000 });
+      return res.data;
+    } catch (e) {
+      return { total_alerts: 0, by_village: [], by_crop: [], alerts: [] };
+    }
+  },
+
   // ─── AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION ───
   async getCropRecommendations(surveyNumber = '1342', landArea = 1.0, season = null) {
     try {

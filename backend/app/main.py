@@ -671,6 +671,87 @@ def get_farmer_parcel_verification_status(survey_number: str):
     return {"has_submission": True, "record": latest}
 
 # ─────────────────────────────────────────────────────────────
+# SATELLITE CROP HEALTH & INTELLIGENT WATER STRESS APIS
+# ─────────────────────────────────────────────────────────────
+from app.services.crop_health_monitor_service import crop_health_monitor_service
+from app.services.water_stress_service import water_stress_service
+from app.services.irrigation_advisory_service import irrigation_advisory_service
+from app.services.geospatial_alert_service import geospatial_alert_service
+
+class GeospatialAlertUpdatePayload(BaseModel):
+    status: str
+    officer_id: Optional[str] = "ADMIN-OFFICER-01"
+    notes: Optional[str] = None
+
+@app.get("/api/satellite/parcel/{parcel_id}")
+def get_satellite_parcel_health(parcel_id: str, days_back: int = Query(default=30, ge=7, le=180)):
+    """Returns latest Sentinel-2 NDVI/NDMI vegetation health & comparison for a parcel."""
+    return crop_health_monitor_service.get_parcel_health(parcel_id, days_back=days_back)
+
+@app.get("/api/satellite/parcel/{parcel_id}/history")
+def get_satellite_parcel_history(parcel_id: str, days_back: int = Query(default=90, ge=7, le=180)):
+    """Returns historical Sentinel-2 NDVI/NDMI observations for a parcel."""
+    res = crop_health_monitor_service.get_parcel_health(parcel_id, days_back=days_back)
+    return {"parcel_id": parcel_id, "status": res.get("status"), "source": res.get("source"), "history": res.get("history", [])}
+
+@app.get("/api/satellite/health-map")
+def get_satellite_health_map(district: Optional[str] = Query(default=None), limit: int = Query(default=100, le=500)):
+    """Returns parcel-level satellite NDVI thematic map summary."""
+    return crop_health_monitor_service.get_health_map(district=district, limit=limit)
+
+@app.get("/api/water-stress/parcel/{parcel_id}")
+def get_parcel_water_stress(parcel_id: str):
+    """Returns parcel-level water stress assessment + bilingual irrigation advisory."""
+    assessment = water_stress_service.assess_parcel_water_stress(parcel_id)
+    advisory = irrigation_advisory_service.generate_advisory(assessment)
+    return {**assessment, "irrigation_advisory": advisory}
+
+@app.get("/api/water-stress/alerts")
+def get_water_stress_alerts(district: Optional[str] = Query(default=None), status: Optional[str] = Query(default=None)):
+    """Lists deduplicated satellite vegetation decline and water stress alerts."""
+    return geospatial_alert_service.list_alerts(district=district, status=status)
+
+@app.put("/api/water-stress/alerts/{alert_id}")
+def update_water_stress_alert(alert_id: str, payload: GeospatialAlertUpdatePayload):
+    """Updates officer review status for a geospatial alert with audit trail."""
+    try:
+        updated = geospatial_alert_service.update_alert_status(
+            alert_id=alert_id,
+            status=payload.status,
+            officer_id=payload.officer_id or "ADMIN-OFFICER-01",
+            notes=payload.notes
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Alert '{alert_id}' not found.")
+    return {"status": "success", "alert": updated}
+
+@app.get("/api/water-stress/analytics")
+def get_water_stress_analytics(district: Optional[str] = Query(default=None)):
+    """Returns village/crop-wise water stress alert summary."""
+    alerts_data = geospatial_alert_service.list_alerts(district=district)
+    alerts = alerts_data.get("alerts", [])
+    by_village: Dict[str, int] = {}
+    by_crop: Dict[str, int] = {}
+    for a in alerts:
+        v = a.get("village") or "Unknown"
+        c = a.get("crop_name") or "Unknown"
+        by_village[v] = by_village.get(v, 0) + 1
+        by_crop[c] = by_crop.get(c, 0) + 1
+    return {
+        "total_alerts": len(alerts),
+        "by_village": [{"village": k, "alerts": v} for k, v in by_village.items()],
+        "by_crop": [{"crop": k, "alerts": v} for k, v in by_crop.items()],
+        "alerts": alerts[:20],
+    }
+
+@app.get("/api/geospatial/parcel/{parcel_id}/intelligence")
+def get_unified_parcel_geospatial_intelligence(parcel_id: str):
+    """Unified Satellite Crop Health + Water Stress + Irrigation Advisory + Correlation endpoint."""
+    return geospatial_alert_service.get_unified_parcel_intelligence(parcel_id)
+
+# ─────────────────────────────────────────────────────────────
 # AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION APIS
 # ─────────────────────────────────────────────────────────────
 from app.services.crop_recommendation_service import crop_recommendation_service
