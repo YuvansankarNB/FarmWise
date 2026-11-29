@@ -31,7 +31,13 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
     priority: 'ALL'
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showHeatmap, setShowHeatmap] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
   // Map & Data states
   const [markersData, setMarkersData] = useState({ markers: [], center: [9.2463, 77.3798] });
@@ -83,7 +89,7 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
       try {
         const currentParams = {
           ...selectedFilters,
-          search: searchQuery
+          search: debouncedSearch
         };
 
         const [markersRes, overviewRes, tableRes, recoAnalyticsRes] = await Promise.all([
@@ -123,7 +129,7 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
     return () => {
       isMounted = false;
     };
-  }, [selectedFilters, searchQuery, currentPage]);
+  }, [selectedFilters, debouncedSearch, currentPage]);
 
   // Handle cascading filter changes
   const handleFilterChange = (newFilters) => {

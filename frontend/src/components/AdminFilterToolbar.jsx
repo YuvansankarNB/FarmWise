@@ -36,6 +36,15 @@ export default function AdminFilterToolbar({
     ? (villages_by_taluk[selectedFilters.taluk] || [])
     : Object.values(villages_by_taluk).flat();
 
+  // Filter LGD codes by selected district
+  const availableVillageCodes = selectedFilters.district && selectedFilters.district !== 'ALL'
+    ? village_codes.filter((vc) => (vc.district || '').toLowerCase() === selectedFilters.district.toLowerCase())
+    : village_codes;
+
+  const activeFilterCount = Object.entries(selectedFilters).filter(
+    ([, v]) => v && v !== 'ALL' && v !== 'All' && v !== 'All Records'
+  ).length + (searchQuery.trim() ? 1 : 0);
+
   const handleDistrictSelect = (e) => {
     const dist = e.target.value;
     onFilterChange({
@@ -73,6 +82,11 @@ export default function AdminFilterToolbar({
 
         {/* Search bar and Reset */}
         <div className="flex items-center gap-2 w-full sm:w-auto">
+          {typeof totalMatches === 'number' && (
+            <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+              {totalMatches.toLocaleString()} matches
+            </span>
+          )}
           <div className="relative flex-1 sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -90,13 +104,13 @@ export default function AdminFilterToolbar({
             title="Reset All Filters"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset</span>
+            <span>Reset{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
           </button>
         </div>
       </div>
 
       {/* Cascading Filter Controls Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-9 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
         {/* 1. District */}
         <div>
           <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
@@ -161,7 +175,7 @@ export default function AdminFilterToolbar({
             className="w-full py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
           >
             <option value="ALL">All LGD Codes</option>
-            {village_codes.map((vc) => (
+            {availableVillageCodes.map((vc) => (
               <option key={vc.code} value={vc.code}>
                 {vc.code} ({vc.village})
               </option>
@@ -278,6 +292,23 @@ export default function AdminFilterToolbar({
             <option value="ALL">All Seasons</option>
             {seasons.map((s) => (
               <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* 10. Crop Growth Stage */}
+        <div>
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+            Growth Stage
+          </label>
+          <select
+            value={selectedFilters.stage || 'ALL'}
+            onChange={(e) => onFilterChange({ stage: e.target.value })}
+            className="w-full py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+          >
+            <option value="ALL">All Growth Stages</option>
+            {stages.map((st) => (
+              <option key={st} value={st}>{st}</option>
             ))}
           </select>
         </div>
