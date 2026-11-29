@@ -7,9 +7,10 @@ import { api } from '../services/api';
 
 const SUGGESTED_COMMANDS_EN = [
   'Show all paddy cultivation villages',
+  'Show agricultural statistics in Coimbatore',
+  'What is the rainfall forecast in Thanjavur?',
+  'Compare paddy market prices between Madurai and Salem',
   'Display disease-affected parcels',
-  'Show high-risk agricultural areas',
-  'Show all unverified field photographs',
   'Show disease-affected parcels in Sivagiri',
   'Only show paddy fields',
   'Toggle disease heatmap',
@@ -18,13 +19,13 @@ const SUGGESTED_COMMANDS_EN = [
 
 const SUGGESTED_COMMANDS_TA = [
   'நெல் பயிரிடும் கிராமங்களைக் காட்டு',
+  'கோயம்புத்தூர் வேளாண் தகவல்',
+  'தஞ்சாவூர் மழை வானிலை',
   'தென்காசியில் நோய் பாதித்த நிலங்களைக் காட்டு',
   'தூத்துக்குடியில் நிலக்கடலை நிலங்களைக் காட்டு',
-  'சிவகிரியில் வாழை நிலங்களைக் காட்டு',
   'தென்னை நிலங்களைக் காட்டு',
   'அதிக ஆபத்துள்ள பகுதிகளைக் காட்டு',
   'சரிபார்க்கப்படாத புகைப்படங்களைக் காட்டு',
-  'வெப்ப வரைபடம் காட்டு',
   'வடிகட்டிகளை மீட்டமை'
 ];
 
