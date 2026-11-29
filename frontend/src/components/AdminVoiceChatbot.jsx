@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Mic, MicOff, Send, X, Trash2, Volume2, VolumeX,
   Loader2, Sparkles, MessageSquare
@@ -24,7 +24,7 @@ export default function AdminVoiceChatbot({
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      text: 'Hello Officer. Ask me by voice or text to filter villages, crops, disease-affected parcels, or zoom the GIS map.',
+      text: 'Hello Officer. Click the mic to speak or type a command to filter villages, crops, disease-affected parcels, or zoom the GIS map.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     }
   ]);
@@ -38,6 +38,7 @@ export default function AdminVoiceChatbot({
   const audioChunksRef = useRef([]);
   const recognitionRef = useRef(null);
   const scrollRef = useRef(null);
+  const executeCommandRef = useRef(null);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -45,20 +46,38 @@ export default function AdminVoiceChatbot({
     }
   }, [messages, isProcessing]);
 
-  const speakText = (text) => {
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (_) {}
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const speakText = useCallback((text) => {
     if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-IN';
-      utterance.rate = 1.02;
+      utterance.rate = 0.98;
+      const voices = window.speechSynthesis.getVoices();
+      if (voices && voices.length > 0) {
+        const matchVoice =
+          voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+        if (matchVoice) utterance.voice = matchVoice;
+      }
       window.speechSynthesis.speak(utterance);
     } catch (e) {
       console.warn('SpeechSynthesis unavailable:', e);
     }
-  };
+  }, [ttsEnabled]);
 
-  const executeCommand = async (commandText) => {
+  const executeCommand = useCallback(async (commandText) => {
     const trimmed = (commandText || '').trim();
     if (!trimmed || isProcessing) return;
 
@@ -105,99 +124,140 @@ export default function AdminVoiceChatbot({
     } finally {
       setIsProcessing(false);
     }
-  };
+  }, [isProcessing, messages, selectedFilters, onApplyGisCommand, speakText]);
 
-  const startBrowserSpeechFallback = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setVoiceStatus('Voice input is not supported in this browser. Please type your command.');
-      setIsRecording(false);
-      return;
+  useEffect(() => {
+    executeCommandRef.current = executeCommand;
+  }, [executeCommand]);
+
+  const stopRecording = useCallback(() => {
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch (_) {}
+      recognitionRef.current = null;
     }
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'en-IN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      setIsRecording(false);
-      if (transcript) {
-        executeCommand(transcript);
-      }
-    };
-    recognition.onerror = () => {
-      setIsRecording(false);
-      setVoiceStatus('Microphone permission denied or speech not recognized. You can type below.');
-    };
-    recognition.onend = () => {
-      setIsRecording(false);
-    };
-    recognitionRef.current = recognition;
-    recognition.start();
-    setVoiceStatus('Listening via browser speech recognition...');
-  };
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try { mediaRecorderRef.current.stop(); } catch (_) {}
+    }
+    setIsRecording(false);
+  }, []);
 
+  // Strategy matching farmer-side ChatbotDrawer:
+  // Primary: Browser SpeechRecognition (instant, live interim results, no server key needed)
+  // Fallback: MediaRecorder -> /api/voice/transcribe (Groq Whisper)
   const handleToggleRecording = async () => {
+    setVoiceStatus('');
     if (isRecording) {
-      setIsRecording(false);
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (_) {}
-      }
+      stopRecording();
       return;
     }
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      startBrowserSpeechFallback();
-      return;
-    }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        if (audioBlob.size < 500) {
-          setVoiceStatus('Audio too short. Please hold/speak clearly.');
-          return;
-        }
-        setIsProcessing(true);
-        setVoiceStatus('Transcribing with Whisper...');
-        try {
-          const sttRes = await api.transcribeVoice(audioBlob, 'en');
-          if (sttRes && sttRes.status === 'success' && sttRes.text) {
-            setIsProcessing(false);
-            await executeCommand(sttRes.text);
-          } else {
-            setIsProcessing(false);
-            setVoiceStatus(sttRes?.message || 'Whisper unavailable; switching to browser speech...');
-            startBrowserSpeechFallback();
+    if (!SpeechRecognition) {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setVoiceStatus('Speech recognition is not supported in this browser. Please type your command.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunksRef.current = [];
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : 'audio/webm';
+        const recorder = new MediaRecorder(stream, { mimeType });
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) audioChunksRef.current.push(e.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          if (audioChunksRef.current.length === 0) {
+            setIsRecording(false);
+            return;
           }
-        } catch (err) {
-          setIsProcessing(false);
-          setVoiceStatus('Transcription failed. Please type your command.');
-        }
-      };
+          const blob = new Blob(audioChunksRef.current, { type: mimeType });
+          setIsRecording(false);
+          setIsProcessing(true);
+          setVoiceStatus('Transcribing with Whisper...');
+          try {
+            const result = await api.transcribeVoice(blob, 'en');
+            setIsProcessing(false);
+            if (result?.text) {
+              await executeCommandRef.current(result.text);
+            } else {
+              setVoiceStatus(result?.message || 'Could not transcribe audio. Please type your command.');
+            }
+          } catch (e) {
+            setIsProcessing(false);
+            setVoiceStatus('Whisper transcription failed. Please type your command.');
+          }
+        };
+        recorder.start(250);
+        mediaRecorderRef.current = recorder;
+        setIsRecording(true);
+        setVoiceStatus('Recording... Click mic again to stop.');
+      } catch (err) {
+        setVoiceStatus('Microphone permission denied. Please allow microphone access in browser settings.');
+      }
+      return;
+    }
 
-      recorder.start();
+    // Primary: Browser SpeechRecognition (works instantly in Chrome/Edge)
+    const recog = new SpeechRecognition();
+    recog.lang = 'en-IN';
+    recog.continuous = false;
+    recog.interimResults = true;
+    recog.maxAlternatives = 1;
+
+    let finalTranscript = '';
+
+    recog.onstart = () => {
       setIsRecording(true);
-      setVoiceStatus('Recording voice command... Click mic again to stop.');
-    } catch (err) {
-      console.warn('Mic access error:', err);
-      setVoiceStatus('Microphone permission blocked. Falling back to text input.');
+      setVoiceStatus('Listening... Speak your GIS command.');
+    };
+
+    recog.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) {
+          finalTranscript += t + ' ';
+        } else {
+          interim = t;
+        }
+      }
+      setInputText((finalTranscript + interim).trim());
+    };
+
+    recog.onerror = (e) => {
+      console.warn('[AdminVoice] SpeechRecognition error:', e.error);
+      if (e.error === 'not-allowed' || e.error === 'permission-denied') {
+        setVoiceStatus('Microphone permission denied. Please enable mic access in your browser.');
+      } else if (e.error === 'no-speech') {
+        setVoiceStatus('No speech detected. Please try again.');
+      } else {
+        setVoiceStatus(`Speech recognition error: ${e.error}`);
+      }
       setIsRecording(false);
+      recognitionRef.current = null;
+    };
+
+    recog.onend = () => {
+      setIsRecording(false);
+      recognitionRef.current = null;
+      const spoken = finalTranscript.trim();
+      if (spoken) {
+        setVoiceStatus('');
+        executeCommandRef.current(spoken);
+      }
+    };
+
+    recognitionRef.current = recog;
+    try {
+      recog.start();
+    } catch (err) {
+      console.warn('[AdminVoice] start failed:', err);
+      setIsRecording(false);
+      setVoiceStatus('Could not start microphone. Please try typing your command.');
     }
   };
 
@@ -227,7 +287,7 @@ export default function AdminVoiceChatbot({
               </div>
               <div>
                 <h4 className="text-sm font-bold leading-tight">GIS Voice AI Assistant</h4>
-                <p className="text-[11px] text-slate-300">Whisper STT + Groq Command Interpreter</p>
+                <p className="text-[11px] text-slate-300">SpeechRecognition + Whisper &amp; Groq</p>
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -317,7 +377,7 @@ export default function AdminVoiceChatbot({
               title={isRecording ? 'Stop recording' : 'Start voice command'}
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                 isRecording
-                  ? 'bg-rose-600 text-white'
+                  ? 'bg-rose-600 text-white animate-pulse'
                   : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
               }`}
             >
