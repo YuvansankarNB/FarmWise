@@ -1,11 +1,11 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Mic, MicOff, Send, X, Trash2, Volume2, VolumeX,
-  Loader2, Sparkles, MessageSquare
+  Loader2, Sparkles, MessageSquare, Globe
 } from 'lucide-react';
 import { api } from '../services/api';
 
-const SUGGESTED_COMMANDS = [
+const SUGGESTED_COMMANDS_EN = [
   'Show all paddy cultivation villages',
   'Display disease-affected parcels',
   'Show high-risk agricultural areas',
@@ -16,18 +16,32 @@ const SUGGESTED_COMMANDS = [
   'Reset all filters'
 ];
 
+const SUGGESTED_COMMANDS_TA = [
+  'நெல் பயிரிடும் கிராமங்களைக் காட்டு',
+  'நோய் பாதித்த நிலங்களைக் காட்டு',
+  'அதிக ஆபத்துள்ள பகுதிகளைக் காட்டு',
+  'சரிபார்க்கப்படாத புகைப்படங்களைக் காட்டு',
+  'சிவகிரியில் நோய் பாதித்த நிலங்களைக் காட்டு',
+  'தென்னை நிலங்களை மட்டும் காட்டு',
+  'வெப்ப வரைபடம் காட்டு',
+  'வடிகட்டிகளை மீட்டமை'
+];
+
+const getWelcomeMessage = (lang) => ({
+  role: 'assistant',
+  text: lang === 'ta'
+    ? 'வணக்கம் அதிகாரி! மைக் பொத்தானை அழுத்தி தமிழில் பேசலாம் அல்லது கீழே உள்ள கட்டளைகளைத் தட்டச்சு செய்யலாம்.'
+    : 'Hello Officer. Click the mic to speak or type a command to filter villages, crops, disease-affected parcels, or zoom the GIS map.',
+  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+});
+
 export default function AdminVoiceChatbot({
   selectedFilters = {},
   onApplyGisCommand = () => {}
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      text: 'Hello Officer. Click the mic to speak or type a command to filter villages, crops, disease-affected parcels, or zoom the GIS map.',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    }
-  ]);
+  const [lang, setLang] = useState('en');
+  const [messages, setMessages] = useState([getWelcomeMessage('en')]);
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -61,14 +75,18 @@ export default function AdminVoiceChatbot({
     if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
+      const hasTamil = /[\u0B80-\u0BFF]/.test(text || '');
+      const targetLang = hasTamil ? 'ta-IN' : 'en-IN';
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'en-IN';
-      utterance.rate = 0.98;
+      utterance.lang = targetLang;
+      utterance.rate = hasTamil ? 0.92 : 0.98;
       const voices = window.speechSynthesis.getVoices();
       if (voices && voices.length > 0) {
-        const matchVoice =
-          voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+        const matchVoice = hasTamil
+          ? (voices.find((v) => v.lang.toLowerCase() === 'ta-in' || v.lang.toLowerCase().startsWith('ta')) ||
+             voices.find((v) => v.name.toLowerCase().includes('tamil')))
+          : (voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
+             voices.find((v) => v.lang.toLowerCase().startsWith('en')));
         if (matchVoice) utterance.voice = matchVoice;
       }
       window.speechSynthesis.speak(utterance);
@@ -90,7 +108,7 @@ export default function AdminVoiceChatbot({
 
     try {
       const historyPayload = messages.slice(-6).map((m) => ({ role: m.role, content: m.text }));
-      const res = await api.adminGisChat(trimmed, selectedFilters, historyPayload);
+      const res = await api.adminGisChat(trimmed, selectedFilters, historyPayload, lang);
 
       onApplyGisCommand({
         filters: res.applied_filters,
@@ -99,7 +117,7 @@ export default function AdminVoiceChatbot({
         action: res.action
       });
 
-      const replyText = res.reply || 'GIS filters updated.';
+      const replyText = res.reply || (lang === 'ta' ? 'GIS வடிகட்டிகள் புதுப்பிக்கப்பட்டன.' : 'GIS filters updated.');
       setMessages((prev) => [
         ...prev,
         {
@@ -112,7 +130,9 @@ export default function AdminVoiceChatbot({
       speakText(replyText);
     } catch (err) {
       console.error('GIS chat error:', err);
-      const errText = 'Unable to process that GIS command right now. Please try again or use the filter bar.';
+      const errText = lang === 'ta'
+        ? 'இந்தக் கட்டளையை இப்போது செயல்படுத்த முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'
+        : 'Unable to process that GIS command right now. Please try again or use the filter bar.';
       setMessages((prev) => [
         ...prev,
         {
@@ -124,7 +144,7 @@ export default function AdminVoiceChatbot({
     } finally {
       setIsProcessing(false);
     }
-  }, [isProcessing, messages, selectedFilters, onApplyGisCommand, speakText]);
+  }, [isProcessing, messages, selectedFilters, lang, onApplyGisCommand, speakText]);
 
   useEffect(() => {
     executeCommandRef.current = executeCommand;
@@ -142,7 +162,7 @@ export default function AdminVoiceChatbot({
   }, []);
 
   // Strategy matching farmer-side ChatbotDrawer:
-  // Primary: Browser SpeechRecognition (instant, live interim results, no server key needed)
+  // Primary: Browser SpeechRecognition (ta-IN / en-IN, live interim results)
   // Fallback: MediaRecorder -> /api/voice/transcribe (Groq Whisper)
   const handleToggleRecording = async () => {
     setVoiceStatus('');
@@ -155,7 +175,11 @@ export default function AdminVoiceChatbot({
 
     if (!SpeechRecognition) {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setVoiceStatus('Speech recognition is not supported in this browser. Please type your command.');
+        setVoiceStatus(
+          lang === 'ta'
+            ? 'உங்கள் உலாவியில் குரல் உள்ளீடு ஆதரிக்கப்படவில்லை. தட்டச்சு செய்யவும்.'
+            : 'Speech recognition is not supported in this browser. Please type your command.'
+        );
         return;
       }
       try {
@@ -177,33 +201,37 @@ export default function AdminVoiceChatbot({
           const blob = new Blob(audioChunksRef.current, { type: mimeType });
           setIsRecording(false);
           setIsProcessing(true);
-          setVoiceStatus('Transcribing with Whisper...');
+          setVoiceStatus(lang === 'ta' ? 'Whisper மூலம் மொழிபெயர்க்கிறது...' : 'Transcribing with Whisper...');
           try {
-            const result = await api.transcribeVoice(blob, 'en');
+            const result = await api.transcribeVoice(blob, lang);
             setIsProcessing(false);
             if (result?.text) {
               await executeCommandRef.current(result.text);
             } else {
-              setVoiceStatus(result?.message || 'Could not transcribe audio. Please type your command.');
+              setVoiceStatus(result?.message || (lang === 'ta' ? 'குரலைப் புரிந்துகொள்ள முடியவில்லை.' : 'Could not transcribe audio. Please type your command.'));
             }
           } catch (e) {
             setIsProcessing(false);
-            setVoiceStatus('Whisper transcription failed. Please type your command.');
+            setVoiceStatus(lang === 'ta' ? 'குரல் பதிவு தோல்வியடைந்தது.' : 'Whisper transcription failed. Please type your command.');
           }
         };
         recorder.start(250);
         mediaRecorderRef.current = recorder;
         setIsRecording(true);
-        setVoiceStatus('Recording... Click mic again to stop.');
+        setVoiceStatus(lang === 'ta' ? 'பதிவாகிறது... நிறுத்த மீண்டும் மைக்கை அழுத்தவும்.' : 'Recording... Click mic again to stop.');
       } catch (err) {
-        setVoiceStatus('Microphone permission denied. Please allow microphone access in browser settings.');
+        setVoiceStatus(
+          lang === 'ta'
+            ? 'மைக்ரோஃபோன் அனுமதி மறுக்கப்பட்டது.'
+            : 'Microphone permission denied. Please allow microphone access in browser settings.'
+        );
       }
       return;
     }
 
     // Primary: Browser SpeechRecognition (works instantly in Chrome/Edge)
     const recog = new SpeechRecognition();
-    recog.lang = 'en-IN';
+    recog.lang = lang === 'ta' ? 'ta-IN' : 'en-IN';
     recog.continuous = false;
     recog.interimResults = true;
     recog.maxAlternatives = 1;
@@ -212,7 +240,7 @@ export default function AdminVoiceChatbot({
 
     recog.onstart = () => {
       setIsRecording(true);
-      setVoiceStatus('Listening... Speak your GIS command.');
+      setVoiceStatus(lang === 'ta' ? 'கேட்கிறது... தமிழில் அல்லது ஆங்கிலத்தில் பேசவும்.' : 'Listening... Speak your GIS command.');
     };
 
     recog.onresult = (e) => {
@@ -231,9 +259,9 @@ export default function AdminVoiceChatbot({
     recog.onerror = (e) => {
       console.warn('[AdminVoice] SpeechRecognition error:', e.error);
       if (e.error === 'not-allowed' || e.error === 'permission-denied') {
-        setVoiceStatus('Microphone permission denied. Please enable mic access in your browser.');
+        setVoiceStatus(lang === 'ta' ? 'மைக்ரோஃபோன் அனுமதி மறுக்கப்பட்டது.' : 'Microphone permission denied. Please enable mic access in your browser.');
       } else if (e.error === 'no-speech') {
-        setVoiceStatus('No speech detected. Please try again.');
+        setVoiceStatus(lang === 'ta' ? 'குரல் கேட்கவில்லை. மீண்டும் முயற்சிக்கவும்.' : 'No speech detected. Please try again.');
       } else {
         setVoiceStatus(`Speech recognition error: ${e.error}`);
       }
@@ -257,8 +285,14 @@ export default function AdminVoiceChatbot({
     } catch (err) {
       console.warn('[AdminVoice] start failed:', err);
       setIsRecording(false);
-      setVoiceStatus('Could not start microphone. Please try typing your command.');
+      setVoiceStatus(lang === 'ta' ? 'மைக் தொடங்க முடியவில்லை.' : 'Could not start microphone. Please try typing your command.');
     }
+  };
+
+  const handleToggleLanguage = () => {
+    const nextLang = lang === 'en' ? 'ta' : 'en';
+    setLang(nextLang);
+    setMessages((prev) => (prev.length <= 1 ? [getWelcomeMessage(nextLang)] : prev));
   };
 
   const handleClear = () => {
@@ -268,17 +302,21 @@ export default function AdminVoiceChatbot({
     setMessages([
       {
         role: 'assistant',
-        text: 'Conversation cleared. Ready for your next GIS voice or text command.',
+        text: lang === 'ta'
+          ? 'உரையாடல் அழிக்கப்பட்டது. அடுத்த GIS கட்டளையைப் பேசலாம் அல்லது தட்டச்சு செய்யலாம்.'
+          : 'Conversation cleared. Ready for your next GIS voice or text command.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
     ]);
     setVoiceStatus('');
   };
 
+  const suggestedCommands = lang === 'ta' ? SUGGESTED_COMMANDS_TA : SUGGESTED_COMMANDS_EN;
+
   return (
     <div className="fixed bottom-5 right-5 z-[1200] flex flex-col items-end gap-3">
       {isOpen && (
-        <div className="w-[360px] sm:w-[410px] max-h-[560px] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+        <div className="w-[360px] sm:w-[420px] max-h-[560px] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
           {/* Header */}
           <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -286,11 +324,23 @@ export default function AdminVoiceChatbot({
                 <Sparkles className="w-4 h-4 text-white" />
               </div>
               <div>
-                <h4 className="text-sm font-bold leading-tight">GIS Voice AI Assistant</h4>
-                <p className="text-[11px] text-slate-300">SpeechRecognition + Whisper &amp; Groq</p>
+                <h4 className="text-sm font-bold leading-tight">
+                  {lang === 'ta' ? 'GIS குரல் AI உதவியாளர்' : 'GIS Voice AI Assistant'}
+                </h4>
+                <p className="text-[11px] text-slate-300">
+                  {lang === 'ta' ? 'தமிழ் / English குரல் & உரை' : 'SpeechRecognition + Whisper & Groq'}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-1">
+              <button
+                onClick={handleToggleLanguage}
+                title="Switch Language (English / தமிழ்)"
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                <span>{lang === 'ta' ? 'தமிழ்' : 'EN'}</span>
+              </button>
               <button
                 onClick={() => setTtsEnabled((v) => !v)}
                 title={ttsEnabled ? 'Mute voice response' : 'Enable voice response'}
@@ -317,7 +367,7 @@ export default function AdminVoiceChatbot({
 
           {/* Suggested Voice Commands */}
           <div className="px-3 py-2 bg-slate-50 border-b border-slate-200/80 flex items-center gap-1.5 overflow-x-auto">
-            {SUGGESTED_COMMANDS.map((cmd) => (
+            {suggestedCommands.map((cmd) => (
               <button
                 key={cmd}
                 onClick={() => executeCommand(cmd)}
@@ -351,7 +401,7 @@ export default function AdminVoiceChatbot({
             {isProcessing && (
               <div className="flex items-center gap-2 text-xs text-slate-500 px-2">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                <span>Interpreting GIS command...</span>
+                <span>{lang === 'ta' ? 'GIS கட்டளையைச் செயல்படுத்துகிறது...' : 'Interpreting GIS command...'}</span>
               </div>
             )}
           </div>
@@ -387,7 +437,7 @@ export default function AdminVoiceChatbot({
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Ask or speak a GIS command..."
+              placeholder={lang === 'ta' ? 'தமிழில் பேசவும் அல்லது தட்டச்சு செய்யவும்...' : 'Ask or speak a GIS command...'}
               className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <button
@@ -409,7 +459,9 @@ export default function AdminVoiceChatbot({
       >
         {isOpen ? <MessageSquare className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
         <span className="text-xs font-bold tracking-wide">
-          {isOpen ? 'Hide GIS Assistant' : 'Voice GIS AI'}
+          {isOpen
+            ? (lang === 'ta' ? 'மூடு' : 'Hide GIS Assistant')
+            : (lang === 'ta' ? 'குரல் GIS AI' : 'Voice GIS AI')}
         </span>
       </button>
     </div>

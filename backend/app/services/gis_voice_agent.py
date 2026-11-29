@@ -127,30 +127,57 @@ class GISVoiceAgent:
         action: Literal["apply_filters", "reset_filters", "zoom_village", "summarize", "toggle_heatmap"] = "apply_filters"
         heatmap_enabled = None
 
-        if any(phrase in q for phrase in ["reset all", "reset filter", "clear filter", "show all parcels", "remove filter"]):
+        if any(phrase in q for phrase in [
+            "reset all", "reset filter", "clear filter", "show all parcels", "remove filter",
+            "மீட்டமை", "நீக்கு", "அனைத்து நிலங்களும்", "வடிகட்டிகளை நீக்கு"
+        ]):
             return GISCommandIntent(action="reset_filters", filters={}, explanation="Resetting all GIS filters.")
 
-        if "heatmap" in q:
+        if "heatmap" in q or "வெப்ப" in q:
             action = "toggle_heatmap"
-            heatmap_enabled = not any(w in q for w in ["hide", "off", "disable", "remove"])
+            heatmap_enabled = not any(w in q for w in ["hide", "off", "disable", "remove", "மறை", "நிறுத்து"])
 
-        if any(w in q for w in ["zoom", "focus", "locate", "go to"]):
+        if any(w in q for w in ["zoom", "focus", "locate", "go to", "அணுகு", "பெரிதாக்கு", "காண்பி"]):
             action = "zoom_village"
 
-        if any(w in q for w in ["how many", "count", "number of", "summary", "statistics", "stats"]):
+        if any(w in q for w in ["how many", "count", "number of", "summary", "statistics", "stats", "எத்தனை", "எண்ணிக்கை"]):
             action = "summarize"
 
-        # Match village names
-        for v_list in options.get("villages_by_taluk", {}).values():
-            for v in v_list:
-                if v.lower() in q:
-                    filters["village"] = v
-                    break
+        # Match village names (English + common Tamil names)
+        tamil_village_aliases = {
+            "சிவகிரி": "Sivagiri",
+            "வாசுதேவநல்லூர்": "Vasudevanallur",
+            "ராயகிரி": "Rayagiri",
+            "தேன்மலை": "Thenmalai",
+            "விஸ்வநாதபேரி": "Viswanathaperi",
+            "தளவாய்புரம்": "Thalavaipuram",
+            "கீழத்தட்டப்பாறை": "Keelathattaparai",
+            "மேலத்தட்டப்பாறை": "Melathattaparai",
+            "பேரூரணி": "Peroorani",
+            "அல்லிக்குளம்": "Allikulam",
+            "முள்ளக்காடு": "Mullakadu"
+        }
+        for ta_v, en_v in tamil_village_aliases.items():
+            if ta_v in command:
+                filters["village"] = en_v
+                break
 
-        # Match districts
-        for d in options.get("districts", []):
-            if d.lower() in q:
-                filters["district"] = d
+        if "village" not in filters:
+            for v_list in options.get("villages_by_taluk", {}).values():
+                for v in v_list:
+                    if v.lower() in q:
+                        filters["village"] = v
+                        break
+
+        # Match districts (English + Tamil)
+        if "தென்காசி" in command:
+            filters["district"] = "Tenkasi"
+        elif "தூத்துக்குடி" in command:
+            filters["district"] = "Thoothukudi"
+        else:
+            for d in options.get("districts", []):
+                if d.lower() in q:
+                    filters["district"] = d
 
         # Match LGD code (6-digit number)
         lgd_match = re.search(r"\b(642\d{3}|933\d{3})\b", q)
@@ -158,52 +185,63 @@ class GISVoiceAgent:
             filters["village_code"] = lgd_match.group(1)
 
         # Match survey number
-        srv_match = re.search(r"survey\s*(?:no\.?|number|#)?\s*(\d+)", q)
+        srv_match = re.search(r"(?:survey\s*(?:no\.?|number|#)?|புல\s*எண்|சர்வே\s*எண்)\s*(\d+)", q)
         if srv_match:
             filters["search"] = srv_match.group(1)
 
-        # Match crops
+        # Match crops (English + Tamil)
         crop_aliases = {
             "paddy": "Rice (Paddy)",
             "rice": "Rice (Paddy)",
+            "நெல்": "Rice (Paddy)",
             "coconut": "Coconut",
+            "தென்னை": "Coconut",
             "maize": "Maize",
             "corn": "Maize",
+            "மக்காச்சோளம்": "Maize",
             "banana": "Banana",
+            "வாழை": "Banana",
             "groundnut": "Groundnut",
             "peanut": "Groundnut",
+            "நிலக்கடலை": "Groundnut",
             "cotton": "Diploid Cotton (Paruththi)",
+            "பருத்தி": "Diploid Cotton (Paruththi)",
             "sugarcane": "Sugarcane",
+            "கரும்பு": "Sugarcane",
             "sorghum": "Sorghum",
+            "சோளம்": "Sorghum",
             "mango": "Mango",
+            "மா": "Mango",
             "cassava": "Cassava",
-            "marigold": "Marigold"
+            "மரவள்ளி": "Cassava",
+            "marigold": "Marigold",
+            "சாமந்தி": "Marigold"
         }
         for alias, canonical in crop_aliases.items():
-            if alias in q:
+            if alias in q or alias in command:
                 filters["crop"] = canonical
                 break
 
-        # Match disease / pest / risk / health / verification
-        if "disease" in q or "infected" in q or "affected" in q:
+        # Match disease / pest / risk / health / verification (English + Tamil)
+        if any(w in q or w in command for w in ["disease", "infected", "affected", "நோய்", "பாதித்த", "பாதிப்பு"]):
             filters["disease"] = "Disease Detected"
-        elif "pest" in q:
+        elif any(w in q or w in command for w in ["pest", "பூச்சி"]):
             filters["disease"] = "Pest Detected"
 
-        if "high-risk" in q or "high risk" in q or "high priority" in q:
+        if any(w in q or w in command for w in ["high-risk", "high risk", "high priority", "அபாய", "ஆபத்தான", "அதிக ஆபத்து"]):
             filters["priority"] = "HIGH"
-        elif "critical" in q:
+        elif any(w in q or w in command for w in ["critical", "மோசமான", "நெருக்கடி"]):
             filters["health"] = "Critical"
-        elif "healthy" in q:
+        elif any(w in q or w in command for w in ["healthy", "நல்ல நிலை", "ஆரோக்கியமான"]):
             filters["health"] = "Healthy"
-        elif "moderate" in q:
+        elif any(w in q or w in command for w in ["moderate", "நடுத்தர"]):
             filters["health"] = "Moderate"
 
-        if "unverified" in q or "not verified" in q:
+        if any(w in q or w in command for w in ["unverified", "not verified", "சரிபார்க்கப்படாத"]):
             filters["verification"] = "Not Verified"
-        elif "verification required" in q or "pending" in q:
+        elif any(w in q or w in command for w in ["verification required", "pending", "நிலுவை"]):
             filters["verification"] = "Verification Required"
-        elif "verified" in q:
+        elif any(w in q or w in command for w in ["verified", "சரிபார்க்கப்பட்ட"]):
             filters["verification"] = "Verified"
 
         return GISCommandIntent(action=action, filters=filters, heatmap_enabled=heatmap_enabled)
@@ -267,7 +305,8 @@ class GISVoiceAgent:
         self,
         command: str,
         active_filters: Optional[Dict[str, str]] = None,
-        history: Optional[List[Dict[str, str]]] = None
+        history: Optional[List[Dict[str, str]]] = None,
+        language: str = "en"
     ) -> Dict[str, Any]:
         crop_monitoring_service.initialize()
         options = crop_monitoring_service.get_filter_options()
@@ -276,6 +315,8 @@ class GISVoiceAgent:
             for k, v in active_filters.items():
                 if k in current_filters and v is not None:
                     current_filters[k] = str(v)
+
+        is_tamil = (language == "ta") or bool(re.search(r"[\u0B80-\u0BFF]", command))
 
         # 1. Parse intent via Groq LLM, fallback to deterministic NLU
         intent = self._groq_parse(command, current_filters, options)
@@ -336,7 +377,29 @@ class GISVoiceAgent:
         ]
         filter_summary = ", ".join(active_desc_parts) if active_desc_parts else "all monitored parcels"
 
-        if intent.action == "reset_filters":
+        if is_tamil:
+            if intent.action == "reset_filters":
+                reply = (
+                    f"அனைத்து GIS வடிகட்டிகளும் நீக்கப்பட்டுவிட்டன. {villages_covered} கிராமங்களில் உள்ள "
+                    f"{total_records:,} பயிர் பதிவுகள் காட்டப்படுகின்றன (ஆரோக்கியமானவை: {healthy:,}, நோய் பாதித்தவை: {disease_count:,})."
+                )
+            elif intent.action == "toggle_heatmap":
+                state_str = "இயக்கப்பட்டது" if intent.heatmap_enabled is not False else "நிறுத்தப்பட்டது"
+                reply = (
+                    f"நோய் மற்றும் அபாய வெப்ப வரைபடம் {state_str}. தற்போது {total_records:,} நிலங்கள் "
+                    f"(நோய் பாதிப்பு: {disease_count:,}, அதிக ஆபத்து: {high_risk:,}) காட்டப்படுகின்றன."
+                )
+            elif intent.action == "zoom_village":
+                reply = (
+                    f"வரைபடம் {filter_summary} பகுதிக்கு நகர்த்தப்படுகிறது. {villages_covered} கிராமங்களில் "
+                    f"{total_records:,} நிலங்கள் உள்ளன (நோய் பாதிப்பு: {disease_count:,}, அதிக ஆபத்து: {high_risk:,})."
+                )
+            else:
+                reply = (
+                    f"{filter_summary} அடிப்படையில் {villages_covered} கிராமங்களில் {total_records:,} நிலங்கள் கண்டறியப்பட்டன. "
+                    f"ஆரோக்கியமானவை: {healthy:,}, நோய் பாதித்தவை: {disease_count:,}, அதிக ஆபத்து: {high_risk:,}, சரிபார்ப்பு நிலுவை: {unverified:,}."
+                )
+        elif intent.action == "reset_filters":
             reply = (
                 f"All GIS filters have been reset. Showing {total_records:,} crop records across "
                 f"{villages_covered} villages ({healthy:,} healthy, {disease_count:,} disease-affected)."

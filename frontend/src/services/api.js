@@ -1588,10 +1588,10 @@ If the question is in English, reply in English.`;
     return [];
   },
 
-  async adminGisChat(command, activeFilters = {}, history = []) {
+  async adminGisChat(command, activeFilters = {}, history = [], language = 'en') {
     const res = await axios.post(
       `${API_BASE}/admin/gis-chat`,
-      { command, active_filters: activeFilters, history },
+      { command, active_filters: activeFilters, history, language },
       { timeout: 15000 }
     );
     return res.data;

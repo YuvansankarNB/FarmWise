@@ -527,6 +527,7 @@ class GISChatRequest(BaseModel):
     command: str
     active_filters: Optional[Dict[str, str]] = None
     history: Optional[List[Dict[str, str]]] = None
+    language: str = "en"
 
 @app.post("/api/admin/gis-chat")
 def admin_gis_voice_chat(payload: GISChatRequest):
@@ -536,7 +537,8 @@ def admin_gis_voice_chat(payload: GISChatRequest):
     return gis_voice_agent.handle_command(
         command=payload.command.strip(),
         active_filters=payload.active_filters,
-        history=payload.history
+        history=payload.history,
+        language=payload.language
     )
 
 # ─────────────────────────────────────────────────────────────
