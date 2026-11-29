@@ -97,15 +97,18 @@ export default function AdminVoiceChatbot({
 
   const sanitizeForSpeech = (rawText, isTa) => {
     if (!rawText) return '';
-    return rawText
+    let cleaned = rawText
       .replace(/https?:\/\/\S+/g, '')
       .replace(/[•\[\]#*`_]/g, ' ')
       .replace(/°C/g, isTa ? ' டிகிரி செல்சியஸ் ' : ' degrees Celsius ')
       .replace(/%/g, isTa ? ' சதவீதம் ' : ' percent ')
       .replace(/\bmm\b/gi, isTa ? ' மில்லிமீட்டர் ' : ' millimeters ')
-      .replace(/₹\s*(\d+)/g, isTa ? '$1 ரூபாய் ' : '$1 rupees ')
-      .replace(/\s+/g, ' ')
-      .trim();
+      .replace(/₹\s*(\d+)/g, isTa ? '$1 ரூபாய் ' : '$1 rupees ');
+    if (isTa) {
+      // Remove stray English words so ta-IN speech synthesizer speaks pure Tamil smoothly
+      cleaned = cleaned.replace(/[A-Za-z]+/g, ' ');
+    }
+    return cleaned.replace(/\s+/g, ' ').trim();
   };
 
   const speakText = useCallback((text, msgIdx = null, force = false) => {

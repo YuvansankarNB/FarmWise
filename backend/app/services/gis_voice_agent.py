@@ -109,6 +109,83 @@ CROP_TAMIL_NAMES = {
     "Marigold": "சாமந்தி",
 }
 
+DISTRICT_EN_TO_TA = {
+    "Tenkasi": "தென்காசி",
+    "Thoothukudi": "தூத்துக்குடி",
+    "Coimbatore": "கோயம்புத்தூர்",
+    "Thanjavur": "தஞ்சாவூர்",
+    "Madurai": "மதுரை",
+    "Salem": "சேலம்",
+    "Tirunelveli": "திருநெல்வேலி",
+    "Erode": "ஈரோடு",
+    "Tiruvarur": "திருவாரூர்",
+    "Tiruchirappalli": "திருச்சிராப்பள்ளி",
+}
+
+VILLAGE_EN_TO_TA = {
+    "Sivagiri": "சிவகிரி",
+    "Sivagiri Town": "சிவகிரி நகரம்",
+    "Vasudevanallur": "வாசுதேவநல்லூர்",
+    "Rayagiri": "ராயகிரி",
+    "Thenmalai": "தேன்மலை",
+    "Viswanathaperi": "விஸ்வநாதபேரி",
+    "Thalavaipuram": "தளவாய்புரம்",
+    "Keelathattaparai": "கீழத்தட்டப்பாறை",
+    "Melathattaparai": "மேலத்தட்டப்பாறை",
+    "Peroorani": "பேரூரணி",
+    "Allikulam": "அல்லிக்குளம்",
+    "Mullakadu": "முள்ளக்காடு",
+}
+
+VALUE_EN_TO_TA = {
+    "Disease Detected": "நோய் கண்டறியப்பட்டது",
+    "Pest Detected": "பூச்சி தாக்குதல்",
+    "No Disease Detected": "நோய் இல்லை",
+    "Diagnosis Pending": "ஆய்வு நிலுவையில்",
+    "Healthy": "ஆரோக்கியமானவை",
+    "Moderate": "நடுத்தர நிலை",
+    "Critical": "நெருக்கடி நிலை",
+    "Verified": "சரிபார்க்கப்பட்டவை",
+    "Not Verified": "சரிபார்க்கப்படாதவை",
+    "Verification Required": "சரிபார்ப்பு தேவை",
+    "Rejected": "நிராகரிக்கப்பட்டவை",
+    "HIGH": "அதிக அபாயம்",
+    "MEDIUM": "நடுத்தர அபாயம்",
+    "LOW": "குறைந்த அபாயம்",
+}
+
+FILTER_KEY_TA = {
+    "district": "மாவட்டம்",
+    "taluk": "வட்டம்",
+    "village": "கிராமம்",
+    "village_code": "கிராம குறியீடு",
+    "crop": "பயிர்",
+    "season": "பருவம்",
+    "stage": "வளர்ச்சி நிலை",
+    "health": "ஆரோக்கியம்",
+    "verification": "சரிபார்ப்பு",
+    "disease": "நோய் நிலை",
+    "priority": "முன்னுரிமை",
+    "search": "தேடல்",
+}
+
+
+def _to_tamil_filter_summary(merged_filters: Dict[str, str]) -> str:
+    parts = []
+    for k, v in merged_filters.items():
+        if not v or v == "ALL":
+            continue
+        k_ta = FILTER_KEY_TA.get(k, k)
+        v_ta = (
+            DISTRICT_EN_TO_TA.get(v)
+            or VILLAGE_EN_TO_TA.get(v)
+            or CROP_TAMIL_NAMES.get(v)
+            or VALUE_EN_TO_TA.get(v)
+            or v
+        )
+        parts.append(f"{k_ta} {v_ta}")
+    return ", ".join(parts) if parts else "அனைத்து நிலங்களும்"
+
 
 class GISCommandIntent(BaseModel):
     action: Literal["apply_filters", "reset_filters", "zoom_village", "summarize", "toggle_heatmap"] = "apply_filters"
@@ -614,28 +691,29 @@ class GISVoiceAgent:
             if v and v != "ALL"
         ]
         filter_summary = ", ".join(active_desc_parts) if active_desc_parts else "all monitored parcels"
+        filter_summary_ta = _to_tamil_filter_summary(merged_filters)
 
         if is_tamil:
             if intent.action == "reset_filters":
                 reply = (
-                    f"அனைத்து GIS வடிகட்டிகளும் நீக்கப்பட்டுவிட்டன. {villages_covered} கிராமங்களில் உள்ள "
-                    f"{total_records:,} பயிர் பதிவுகள் காட்டப்படுகின்றன (ஆரோக்கியமானவை: {healthy:,}, நோய் பாதித்தவை: {disease_count:,})."
+                    f"அனைத்து வரைபட வடிகட்டிகளும் நீக்கப்பட்டுவிட்டன. {villages_covered} கிராமங்களில் உள்ள "
+                    f"{total_records} பயிர் பதிவுகள் காட்டப்படுகின்றன. ஆரோக்கியமானவை {healthy}, நோய் பாதித்தவை {disease_count}."
                 )
             elif intent.action == "toggle_heatmap":
                 state_str = "இயக்கப்பட்டது" if intent.heatmap_enabled is not False else "நிறுத்தப்பட்டது"
                 reply = (
-                    f"நோய் மற்றும் அபாய வெப்ப வரைபடம் {state_str}. தற்போது {total_records:,} நிலங்கள் "
-                    f"(நோய் பாதிப்பு: {disease_count:,}, அதிக ஆபத்து: {high_risk:,}) காட்டப்படுகின்றன."
+                    f"நோய் மற்றும் அபாய வெப்ப வரைபடம் {state_str}. தற்போது {total_records} நிலங்கள், "
+                    f"நோய் பாதிப்பு {disease_count}, அதிக ஆபத்து {high_risk} காட்டப்படுகின்றன."
                 )
             elif intent.action == "zoom_village":
                 reply = (
-                    f"வரைபடம் {filter_summary} பகுதிக்கு நகர்த்தப்படுகிறது. {villages_covered} கிராமங்களில் "
-                    f"{total_records:,} நிலங்கள் உள்ளன (நோய் பாதிப்பு: {disease_count:,}, அதிக ஆபத்து: {high_risk:,})."
+                    f"வரைபடம் {filter_summary_ta} பகுதிக்கு நகர்த்தப்படுகிறது. {villages_covered} கிராமங்களில் "
+                    f"{total_records} நிலங்கள் உள்ளன. நோய் பாதிப்பு {disease_count}, அதிக ஆபத்து {high_risk}."
                 )
             else:
                 reply = (
-                    f"{filter_summary} அடிப்படையில் {villages_covered} கிராமங்களில் {total_records:,} நிலங்கள் கண்டறியப்பட்டன. "
-                    f"ஆரோக்கியமானவை: {healthy:,}, நோய் பாதித்தவை: {disease_count:,}, அதிக ஆபத்து: {high_risk:,}, சரிபார்ப்பு நிலுவை: {unverified:,}."
+                    f"{filter_summary_ta} அடிப்படையில் {villages_covered} கிராமங்களில் {total_records} நிலங்கள் கண்டறியப்பட்டன. "
+                    f"ஆரோக்கியமானவை {healthy}, நோய் பாதித்தவை {disease_count}, அதிக ஆபத்து {high_risk}, சரிபார்ப்பு நிலுவை {unverified}."
                 )
         elif intent.action == "reset_filters":
             reply = (
