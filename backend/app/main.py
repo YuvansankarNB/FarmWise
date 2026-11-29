@@ -130,6 +130,7 @@ async def upload_field_photo(
     captured_latitude: Optional[float] = Form(None),
     captured_longitude: Optional[float] = Form(None),
     gps_accuracy: Optional[float] = Form(None),
+    gps_readings: Optional[str] = Form(None),
     gps_permission_status: Optional[str] = Form("granted"),
     farmer_id: Optional[str] = Form(None),
     farmer_name: Optional[str] = Form(None)
@@ -154,6 +155,16 @@ async def upload_field_photo(
     })
     crop_analysis = analyzed_state.get("crop_analysis")
 
+    parsed_readings = None
+    if gps_readings:
+        try:
+            import json
+            parsed = json.loads(gps_readings)
+            if isinstance(parsed, list):
+                parsed_readings = parsed
+        except Exception:
+            parsed_readings = None
+
     # Create Pending Land Image Verification record
     land_verification = land_verification_service.submit_verification(
         survey_number=survey_number or "1342",
@@ -163,6 +174,7 @@ async def upload_field_photo(
         captured_latitude=captured_latitude,
         captured_longitude=captured_longitude,
         gps_accuracy=gps_accuracy,
+        gps_readings=parsed_readings,
         gps_permission_status=gps_permission_status or "unavailable",
         farmer_id=farmer_id,
         farmer_name=farmer_name,

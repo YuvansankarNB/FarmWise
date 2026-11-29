@@ -2,15 +2,20 @@ import hashlib
 import json
 import math
 import os
+import statistics
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ExifTags
+from pyproj import Transformer
+from shapely.geometry import Point, shape
+from shapely.ops import transform as shapely_transform
+
 from app.db.database import db
 from app.services.aws_service import aws_service
-from app.services.crop_monitoring_service import FARMER_NAMES, VILLAGE_CODE_MAP
+from app.services.crop_monitoring_service import FARMER_NAMES
 
 
 EARTH_RADIUS_METERS = 6_371_000.0
@@ -90,48 +95,188 @@ def extract_image_exif(image_path: str) -> Dict[str, Any]:
     return meta
 
 
-def point_in_polygon(lat: float, lon: float, polygon_geojson: Optional[Dict[str, Any]]) -> Optional[bool]:
-    """Ray-casting point-in-polygon check against GeoJSON Polygon/MultiPolygon coordinates."""
-    if not polygon_geojson:
-        return None
-    geom = polygon_geojson.get("geometry", polygon_geojson)
-    gtype = geom.get("type")
-    coords = geom.get("coordinates")
-    if not coords:
-        return None
-
-    rings: List[List[List[float]]] = []
-    if gtype == "Polygon":
-        rings = [coords[0]]
-    elif gtype == "MultiPolygon":
-        rings = [poly[0] for poly in coords if poly]
-    else:
-        return None
-
-    for ring in rings:
-        inside = False
-        n = len(ring)
-        if n < 3:
+def analyze_gps_readings(
+    readings: List[Dict[str, Any]],
+    fallback_lat: Optional[float] = None,
+    fallback_lon: Optional[float] = None,
+    fallback_acc: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Computes robust median coordinates and Median Absolute Deviation (MAD) outlier detection
+    across multiple GPS readings. Preserves all raw readings for audit.
+    """
+    valid: List[Dict[str, Any]] = []
+    for idx, r in enumerate(readings or []):
+        try:
+            lat = float(r.get("latitude"))
+            lon = float(r.get("longitude"))
+            acc = float(r["accuracy"]) if r.get("accuracy") is not None else None
+            if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+                valid.append({
+                    "index": idx,
+                    "latitude": lat,
+                    "longitude": lon,
+                    "accuracy": acc,
+                    "timestamp": r.get("timestamp"),
+                })
+        except (TypeError, ValueError):
             continue
-        j = n - 1
-        for i in range(n):
-            xi, yi = ring[i][0], ring[i][1]  # GeoJSON is [lon, lat]
-            xj, yj = ring[j][0], ring[j][1]
-            intersect = ((yi > lat) != (yj > lat)) and (
-                lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi
-            )
-            if intersect:
-                inside = not inside
-            j = i
-        if inside:
-            return True
-    return False
+
+    if not valid and fallback_lat is not None and fallback_lon is not None:
+        if -90.0 <= float(fallback_lat) <= 90.0 and -180.0 <= float(fallback_lon) <= 180.0:
+            valid.append({
+                "index": 0,
+                "latitude": float(fallback_lat),
+                "longitude": float(fallback_lon),
+                "accuracy": float(fallback_acc) if fallback_acc is not None else None,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+
+    if not valid:
+        return {
+            "valid_count": 0,
+            "median_lat": None,
+            "median_lon": None,
+            "median_accuracy": None,
+            "mad_meters": None,
+            "max_spread_meters": None,
+            "outlier_indices": [],
+            "suspicious_jump": False,
+            "possible_manipulation": False,
+            "readings": [],
+        }
+
+    raw_med_lat = statistics.median([r["latitude"] for r in valid])
+    raw_med_lon = statistics.median([r["longitude"] for r in valid])
+    distances = [
+        haversine_distance_meters(raw_med_lat, raw_med_lon, r["latitude"], r["longitude"])
+        for r in valid
+    ]
+    med_dist = statistics.median(distances)
+    mad_m = round(statistics.median([abs(d - med_dist) for d in distances]), 2)
+    threshold_m = max(50.0, med_dist + 3.0 * mad_m)
+
+    outlier_indices = [valid[i]["index"] for i, d in enumerate(distances) if d > threshold_m]
+    inliers = [valid[i] for i, d in enumerate(distances) if d <= threshold_m] or valid
+
+    robust_lat = round(statistics.median([r["latitude"] for r in inliers]), 6)
+    robust_lon = round(statistics.median([r["longitude"] for r in inliers]), 6)
+    accs = [r["accuracy"] for r in inliers if r["accuracy"] is not None]
+    robust_acc = round(statistics.median(accs), 2) if accs else None
+
+    max_spread = round(max(distances), 2)
+    suspicious_jump = len(outlier_indices) > 0 or max_spread > 150.0
+    # Synthetic zero-variance check: >=4 readings with identical coords
+    possible_manipulation = len(valid) >= 4 and max_spread == 0.0
+
+    for i, r in enumerate(valid):
+        r["distance_from_median_m"] = distances[i]
+        r["is_outlier"] = r["index"] in outlier_indices
+
+    return {
+        "valid_count": len(valid),
+        "median_lat": robust_lat,
+        "median_lon": robust_lon,
+        "median_accuracy": robust_acc,
+        "mad_meters": mad_m,
+        "max_spread_meters": max_spread,
+        "outlier_indices": outlier_indices,
+        "suspicious_jump": suspicious_jump,
+        "possible_manipulation": possible_manipulation,
+        "readings": valid,
+    }
+
+
+def evaluate_shapely_spatial(
+    lat: float,
+    lon: float,
+    accuracy_meters: Optional[float],
+    polygon_geojson: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Performs metre-unit geospatial verification using Shapely + PyProj UTM CRS:
+    - Point-in-Polygon
+    - GPS Uncertainty Buffer B(X, R) containment / intersection
+    - Boundary distance in metres
+    - Small parcel handling
+    """
+    if not polygon_geojson:
+        return {
+            "has_polygon": False,
+            "point_in_parcel": None,
+            "boundary_distance_meters": None,
+            "parcel_area_sqm": None,
+            "min_parcel_dimension_m": None,
+            "insufficient_spatial_precision": False,
+            "spatial_classification": "no_polygon_available",
+        }
+
+    try:
+        geom_raw = polygon_geojson.get("geometry", polygon_geojson)
+        geom_wgs84 = shape(geom_raw)
+        if not geom_wgs84.is_valid:
+            geom_wgs84 = geom_wgs84.buffer(0)
+
+        # Select UTM zone for Tamil Nadu: 43N (<78E) or 44N (>=78E)
+        epsg = "EPSG:32644" if lon >= 78.0 else "EPSG:32643"
+        transformer = Transformer.from_crs("EPSG:4326", epsg, always_xy=True)
+
+        p_proj = shapely_transform(transformer.transform, geom_wgs84)
+        x_proj = shapely_transform(transformer.transform, Point(lon, lat))
+
+        point_in_parcel = bool(p_proj.covers(x_proj))
+        boundary_dist = 0.0 if point_in_parcel else round(float(p_proj.exterior.distance(x_proj)), 2)
+        area_sqm = round(float(p_proj.area), 2)
+        minx, miny, maxx, maxy = p_proj.bounds
+        min_dim_m = round(float(min(maxx - minx, maxy - miny)), 2)
+
+        radius_m = float(accuracy_meters) if accuracy_meters is not None else 25.0
+        radius_m = max(5.0, radius_m)
+        b_proj = x_proj.buffer(radius_m)
+
+        # Small parcel handling: uncertainty radius exceeds parcel min dimension or >2x area
+        insufficient_precision = (min_dim_m > 0 and radius_m > min_dim_m) or (
+            area_sqm > 0 and b_proj.area > area_sqm * 2.5
+        )
+
+        if insufficient_precision:
+            classification = "insufficient_spatial_precision"
+        elif p_proj.covers(b_proj):
+            classification = "strong_spatial_evidence"
+        elif b_proj.intersects(p_proj):
+            classification = "boundary_uncertainty"
+        else:
+            classification = "spatial_mismatch"
+
+        return {
+            "has_polygon": True,
+            "crs": epsg,
+            "point_in_parcel": point_in_parcel,
+            "boundary_distance_meters": boundary_dist,
+            "parcel_area_sqm": area_sqm,
+            "min_parcel_dimension_m": min_dim_m,
+            "uncertainty_radius_m": round(radius_m, 2),
+            "insufficient_spatial_precision": insufficient_precision,
+            "spatial_classification": classification,
+        }
+    except Exception as e:
+        return {
+            "has_polygon": False,
+            "error": str(e),
+            "point_in_parcel": None,
+            "boundary_distance_meters": None,
+            "parcel_area_sqm": None,
+            "min_parcel_dimension_m": None,
+            "insufficient_spatial_precision": False,
+            "spatial_classification": "polygon_error",
+        }
 
 
 class LandVerificationService:
     """
-    GPS-Based Farmer Land Image Verification Service.
-    Persists records in DynamoDB (fai-tce-team06-land-verifications) + local JSON fallback.
+    Advanced GPS-Based Farmer Land Image Verification Service.
+    Uses Shapely projected CRS, multi-reading Median+MAD outlier detection,
+    EXIF audit, SHA-256 duplicate checks, and DynamoDB/S3 persistence.
     """
 
     def __init__(self):
@@ -173,6 +318,18 @@ class LandVerificationService:
             return False
         return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
 
+    @staticmethod
+    def _parse_exif_age_days(exif_dt: Optional[str]) -> Optional[float]:
+        if not exif_dt:
+            return None
+        for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                dt = datetime.strptime(exif_dt.strip(), fmt).replace(tzinfo=timezone.utc)
+                return round((datetime.now(timezone.utc) - dt).total_seconds() / 86400.0, 1)
+            except Exception:
+                continue
+        return None
+
     def submit_verification(
         self,
         *,
@@ -183,6 +340,7 @@ class LandVerificationService:
         captured_latitude: Optional[float] = None,
         captured_longitude: Optional[float] = None,
         gps_accuracy: Optional[float] = None,
+        gps_readings: Optional[List[Dict[str, Any]]] = None,
         gps_permission_status: str = "granted",
         farmer_id: Optional[str] = None,
         farmer_name: Optional[str] = None,
@@ -198,13 +356,11 @@ class LandVerificationService:
         district_name = parcel.district if parcel else "Tenkasi"
         polygon = parcel.boundary_geojson if parcel else None
 
-        # Deterministic farmer identity if not provided
         h_int = int(hashlib.md5(f"{survey_number}-{village_id}".encode()).hexdigest(), 16)
         resolved_farmer_id = farmer_id or f"FARMER-{(h_int % 9000) + 1000}"
         resolved_farmer_name = farmer_name or FARMER_NAMES[h_int % len(FARMER_NAMES)]
 
         # 1. Server-side SHA-256 image hash & duplicate check
-        sha256_hash = ""
         try:
             with open(image_path, "rb") as f:
                 sha256_hash = hashlib.sha256(f.read()).hexdigest()
@@ -216,127 +372,177 @@ class LandVerificationService:
             None,
         )
 
-        # 2. Server-side EXIF extraction
+        # 2. Multi-reading GPS Median + MAD outlier analysis
+        gps_stats = analyze_gps_readings(
+            gps_readings or [],
+            fallback_lat=captured_latitude,
+            fallback_lon=captured_longitude,
+            fallback_acc=gps_accuracy,
+        )
+        med_lat = gps_stats["median_lat"]
+        med_lon = gps_stats["median_lon"]
+        med_acc = gps_stats["median_accuracy"]
+        device_gps_valid = self._validate_coord(med_lat, med_lon)
+
+        # 3. Server-side EXIF extraction
         exif_meta = extract_image_exif(image_path)
         exif_lat = exif_meta.get("exif_latitude")
         exif_lon = exif_meta.get("exif_longitude")
-
-        # 3. Validate coordinates & compute Haversine distance
-        device_gps_valid = self._validate_coord(captured_latitude, captured_longitude)
         exif_gps_valid = self._validate_coord(exif_lat, exif_lon)
+        exif_age_days = self._parse_exif_age_days(exif_meta.get("exif_datetime"))
+
+        # 4. Haversine centroid distance & EXIF-vs-Device distance
+        eval_lat = med_lat if device_gps_valid else (exif_lat if exif_gps_valid else None)
+        eval_lon = med_lon if device_gps_valid else (exif_lon if exif_gps_valid else None)
 
         distance_meters: Optional[float] = None
-        if device_gps_valid:
-            distance_meters = haversine_distance_meters(reg_lat, reg_lon, float(captured_latitude), float(captured_longitude))
-        elif exif_gps_valid:
-            distance_meters = haversine_distance_meters(reg_lat, reg_lon, float(exif_lat), float(exif_lon))
+        if eval_lat is not None and eval_lon is not None:
+            distance_meters = haversine_distance_meters(reg_lat, reg_lon, float(eval_lat), float(eval_lon))
 
         exif_device_diff_m: Optional[float] = None
         if device_gps_valid and exif_gps_valid:
             exif_device_diff_m = haversine_distance_meters(
-                float(captured_latitude), float(captured_longitude), float(exif_lat), float(exif_lon)
+                float(med_lat), float(med_lon), float(exif_lat), float(exif_lon)
             )
 
-        # 4. Parcel polygon boundary check
-        boundary_match: Optional[bool] = None
-        if device_gps_valid and polygon:
-            boundary_match = point_in_polygon(float(captured_latitude), float(captured_longitude), polygon)
-        elif exif_gps_valid and polygon:
-            boundary_match = point_in_polygon(float(exif_lat), float(exif_lon), polygon)
+        # 5. Projected CRS Shapely Spatial Verification (Point-in-Polygon + Uncertainty Buffer B(X,R))
+        spatial_eval = (
+            evaluate_shapely_spatial(float(eval_lat), float(eval_lon), med_acc, polygon)
+            if eval_lat is not None and eval_lon is not None
+            else {
+                "has_polygon": bool(polygon),
+                "point_in_parcel": None,
+                "boundary_distance_meters": None,
+                "insufficient_spatial_precision": False,
+                "spatial_classification": "gps_unavailable",
+            }
+        )
 
-        # 5. Transparent Rule-Based Confidence Score (0-100, normalized for missing evidence)
+        # 6. Explainable 4-Component Location Evidence Score (0-100) + Separate Flags
         missing_evidence: List[str] = []
         suspicious_indicators: List[str] = []
+        flags: List[str] = []
 
-        # Component 1: GPS proximity (max 40)
-        proximity_pts = 0
-        proximity_max = 40
-        if distance_meters is not None:
-            if distance_meters <= 50:
-                proximity_pts = 40
-            elif distance_meters <= 200:
-                proximity_pts = 26
-            elif distance_meters <= 500:
-                proximity_pts = 12
+        # Component 1: Parcel spatial relationship (max 40)
+        spatial_pts = 0
+        spatial_max = 40
+        s_class = spatial_eval.get("spatial_classification")
+        b_dist = spatial_eval.get("boundary_distance_meters")
+        if eval_lat is not None:
+            if s_class == "strong_spatial_evidence":
+                spatial_pts = 40
+            elif s_class == "boundary_uncertainty":
+                spatial_pts = 28 if spatial_eval.get("point_in_parcel") else 22
+                flags.append("parcel_boundary_uncertainty")
+                suspicious_indicators.append("GPS uncertainty circle extends outside parcel boundary.")
+            elif s_class == "insufficient_spatial_precision":
+                spatial_pts = 20 if spatial_eval.get("point_in_parcel") else 12
+                flags.append("insufficient_spatial_precision")
+                suspicious_indicators.append("GPS uncertainty radius exceeds parcel dimensions (small parcel); manual review required.")
+            elif s_class == "spatial_mismatch":
+                spatial_pts = 10 if (b_dist is not None and b_dist <= 150) else 0
+                flags.append("parcel_boundary_uncertainty")
+                suspicious_indicators.append(f"Captured point & uncertainty buffer lie {b_dist}m outside parcel boundary.")
             else:
-                proximity_pts = 0
-                suspicious_indicators.append(f"Captured location is far ({distance_meters:.0f}m) from registered parcel.")
+                # Fallback if no polygon available
+                if distance_meters is not None:
+                    spatial_pts = 32 if distance_meters <= 50 else (20 if distance_meters <= 200 else 0)
+                missing_evidence.append("Parcel polygon geometry unavailable")
         else:
             missing_evidence.append("Device and EXIF GPS coordinates unavailable")
             suspicious_indicators.append("GPS unavailable or location permission denied.")
 
-        # Component 2: Image EXIF GPS consistency (max 25)
+        # Component 2: GPS accuracy & reading stability (max 25)
+        stability_pts = 0
+        stability_max = 25
+        if device_gps_valid and med_acc is not None:
+            if med_acc <= 15:
+                stability_pts += 15
+            elif med_acc <= 35:
+                stability_pts += 11
+            elif med_acc <= 75:
+                stability_pts += 6
+                flags.append("poor_gps_accuracy")
+            else:
+                stability_pts += 2
+                flags.append("poor_gps_accuracy")
+                suspicious_indicators.append(f"Poor device GPS accuracy (±{med_acc:.0f}m).")
+
+            if gps_stats["valid_count"] >= 3 and (gps_stats["mad_meters"] or 0) <= 15:
+                stability_pts += 10
+            elif gps_stats["valid_count"] >= 2:
+                stability_pts += 6
+            else:
+                stability_pts += 4
+        else:
+            missing_evidence.append("Device GPS accuracy / multi-reading stability unavailable")
+
+        if gps_stats["suspicious_jump"]:
+            flags.append("suspicious_location_changes")
+            suspicious_indicators.append(
+                f"GPS reading outlier/jump detected (MAD={gps_stats['mad_meters']}m, max spread={gps_stats['max_spread_meters']}m)."
+            )
+        if gps_stats["possible_manipulation"]:
+            flags.append("possible_gps_manipulation")
+            suspicious_indicators.append("Multiple GPS readings show zero variance (0.0m spread), possible mock/static GPS.")
+
+        # Component 3: Device GPS & EXIF consistency (max 20)
         exif_pts = 0
-        exif_max = 25
+        exif_max = 20
         if exif_gps_valid:
             if exif_device_diff_m is not None:
                 if exif_device_diff_m <= 100:
-                    exif_pts = 25
+                    exif_pts = 20
                 elif exif_device_diff_m <= 300:
-                    exif_pts = 14
+                    exif_pts = 10
+                    flags.append("exif_mismatch")
                 else:
                     exif_pts = 0
+                    flags.append("exif_mismatch")
                     suspicious_indicators.append(
                         f"EXIF GPS differs significantly ({exif_device_diff_m:.0f}m) from device GPS."
                     )
             else:
-                # Compare EXIF against registered parcel if device GPS missing
-                exif_reg_dist = haversine_distance_meters(reg_lat, reg_lon, float(exif_lat), float(exif_lon))
-                exif_pts = 22 if exif_reg_dist <= 100 else (12 if exif_reg_dist <= 300 else 0)
+                exif_pts = 15
         else:
+            flags.append("missing_exif")
             missing_evidence.append("Image EXIF GPS metadata missing")
             suspicious_indicators.append("Image does not contain EXIF GPS metadata.")
 
-        # Component 3: Device GPS accuracy (max 15)
-        accuracy_pts = 0
-        accuracy_max = 15
-        if device_gps_valid and gps_accuracy is not None:
-            acc = float(gps_accuracy)
-            if acc <= 20:
-                accuracy_pts = 15
-            elif acc <= 50:
-                accuracy_pts = 10
-            elif acc <= 100:
-                accuracy_pts = 5
+        # Component 4: Capture freshness & evidence integrity (max 15)
+        integrity_pts = 0
+        integrity_max = 15
+        if exif_age_days is not None:
+            if exif_age_days <= 7:
+                integrity_pts += 8
             else:
-                accuracy_pts = 2
-                suspicious_indicators.append(f"Poor device GPS accuracy (±{acc:.0f}m).")
+                flags.append("old_capture_timestamp")
+                suspicious_indicators.append(f"EXIF capture timestamp is {exif_age_days:.0f} days old.")
         else:
-            missing_evidence.append("Device GPS accuracy unavailable")
-
-        # Component 4: Parcel boundary match (max 20)
-        boundary_pts = 0
-        boundary_max = 20
-        if boundary_match is True:
-            boundary_pts = 20
-        elif boundary_match is False:
-            boundary_pts = 0
-            suspicious_indicators.append("Coordinates fall outside the registered parcel boundary polygon.")
-        else:
-            missing_evidence.append("Parcel polygon boundary check unavailable")
+            missing_evidence.append("EXIF capture timestamp missing")
 
         if duplicate_match:
-            suspicious_indicators.append(
-                f"Duplicate image hash matches previous submission ({duplicate_match})."
-            )
+            flags.append("duplicate_photograph")
+            suspicious_indicators.append(f"Duplicate image hash matches previous submission ({duplicate_match}).")
+        else:
+            integrity_pts += 7
 
         # Normalize score against available evidence (never award missing evidence points)
         available_max = 0
         earned = 0
-        if distance_meters is not None:
-            available_max += proximity_max
-            earned += proximity_pts
+        if eval_lat is not None:
+            available_max += spatial_max
+            earned += spatial_pts
+        if device_gps_valid and med_acc is not None:
+            available_max += stability_max
+            earned += stability_pts
         if exif_gps_valid:
             available_max += exif_max
             earned += exif_pts
-        if device_gps_valid and gps_accuracy is not None:
-            available_max += accuracy_max
-            earned += accuracy_pts
-        if boundary_match is not None:
-            available_max += boundary_max
-            earned += boundary_pts
+        # Integrity always includes duplicate hash (7) + optional exif_age (8)
+        available_max += 7 + (8 if exif_age_days is not None else 0)
+        earned += integrity_pts
 
-        # Apply penalty cap if major evidence is missing so missing-GPS never scores High
         raw_score = int(round((earned / available_max) * 100)) if available_max > 0 else 0
         if not device_gps_valid and not exif_gps_valid:
             confidence_score = 0
@@ -371,24 +577,33 @@ class LandVerificationService:
             "registered_latitude": reg_lat,
             "registered_longitude": reg_lon,
             "parcel_polygon": polygon,
-            "captured_latitude": float(captured_latitude) if device_gps_valid else None,
-            "captured_longitude": float(captured_longitude) if device_gps_valid else None,
-            "gps_accuracy": float(gps_accuracy) if gps_accuracy is not None else None,
+            "captured_latitude": med_lat,
+            "captured_longitude": med_lon,
+            "gps_accuracy": med_acc,
             "gps_permission_status": gps_permission_status,
+            "gps_readings": gps_stats["readings"],
+            "gps_valid_readings_count": gps_stats["valid_count"],
+            "gps_mad_meters": gps_stats["mad_meters"],
+            "gps_outlier_indices": gps_stats["outlier_indices"],
             "exif_latitude": exif_lat,
             "exif_longitude": exif_lon,
             "exif_metadata": exif_meta,
             "distance_meters": distance_meters,
+            "boundary_distance_meters": b_dist,
             "exif_device_diff_meters": exif_device_diff_m,
-            "boundary_match": boundary_match,
+            "boundary_match": spatial_eval.get("point_in_parcel"),
+            "spatial_classification": s_class,
+            "spatial_details": spatial_eval,
             "confidence_score": confidence_score,
             "confidence_category": confidence_category,
+            "evidence_label": "Location Evidence Score (not a probability of image authenticity)",
             "score_breakdown": {
-                "gps_proximity": {"earned": proximity_pts, "max": proximity_max},
-                "exif_consistency": {"earned": exif_pts, "max": exif_max},
-                "device_gps_accuracy": {"earned": accuracy_pts, "max": accuracy_max},
-                "parcel_boundary_match": {"earned": boundary_pts, "max": boundary_max},
+                "parcel_spatial_relationship": {"earned": spatial_pts, "max": spatial_max},
+                "gps_accuracy_and_stability": {"earned": stability_pts, "max": stability_max},
+                "device_and_exif_consistency": {"earned": exif_pts, "max": exif_max},
+                "capture_freshness_and_integrity": {"earned": integrity_pts, "max": integrity_max},
             },
+            "flags": sorted(list(set(flags))),
             "missing_evidence": missing_evidence,
             "suspicious_indicators": suspicious_indicators,
             "verification_status": "Pending",
@@ -417,7 +632,6 @@ class LandVerificationService:
         items = list(self.records.values())
         items.sort(key=lambda x: x.get("submitted_at", ""), reverse=True)
 
-        # Compute summary stats across all submissions
         total = len(items)
         pending_count = sum(1 for r in items if r["verification_status"] == "Pending")
         under_review_count = sum(1 for r in items if r["verification_status"] == "Under Review")

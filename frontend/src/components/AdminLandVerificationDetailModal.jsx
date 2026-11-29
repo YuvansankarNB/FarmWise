@@ -3,7 +3,7 @@ import {
   X, ShieldCheck, AlertTriangle, MapPin, Camera, CheckCircle2,
   XCircle, Clock, FileWarning, Layers
 } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup, GeoJSON } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, GeoJSON, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { api, getMediaUrl } from '../services/api';
@@ -37,6 +37,7 @@ export default function AdminLandVerificationDetailModal({
   const [confirmAction, setConfirmAction] = useState(null); // 'Approved' | 'Rejected' | null
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [mapLayer, setMapLayer] = useState('satellite');
 
   if (!record) return null;
 
@@ -150,29 +151,60 @@ export default function AdminLandVerificationDetailModal({
 
             {/* 2. Location Verification Map */}
             <div className="space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-emerald-600" />
-                <span>Location Verification (Distance: {record.distance_meters != null ? `${record.distance_meters}m` : 'N/A'})</span>
-              </h4>
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    Location Verification (Boundary Dist: {record.boundary_distance_meters != null ? `${record.boundary_distance_meters}m` : (record.distance_meters != null ? `${record.distance_meters}m` : 'N/A')})
+                  </span>
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setMapLayer((l) => (l === 'satellite' ? 'street' : 'satellite'))}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+                >
+                  {mapLayer === 'satellite' ? 'Satellite' : 'Street Map'}
+                </button>
+              </div>
               <div className="h-64 rounded-2xl overflow-hidden border border-slate-200">
-                <MapContainer center={mapCenter} zoom={16} scrollWheelZoom={true} className="w-full h-full">
-                  <TileLayer
-                    attribution="&copy; OpenStreetMap"
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                  />
+                <MapContainer center={mapCenter} zoom={17} scrollWheelZoom={true} className="w-full h-full">
+                  {mapLayer === 'satellite' ? (
+                    <TileLayer
+                      attribution="&copy; Esri"
+                      url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                    />
+                  ) : (
+                    <TileLayer
+                      attribution="&copy; OpenStreetMap"
+                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                    />
+                  )}
                   {record.parcel_polygon && (
                     <GeoJSON
                       data={record.parcel_polygon}
-                      style={{ color: '#2563eb', weight: 2, fillColor: '#3b82f6', fillOpacity: 0.15 }}
+                      style={{ color: '#2563eb', weight: 2.5, fillColor: '#3b82f6', fillOpacity: 0.16 }}
                     />
                   )}
                   <Marker position={[regLat, regLon]} icon={makePinIcon('#2563eb', 'Registered')}>
                     <Popup>Registered Parcel #{record.parcel_number}<br />{regLat}, {regLon}</Popup>
                   </Marker>
                   {capLat != null && capLon != null && (
-                    <Marker position={[capLat, capLon]} icon={makePinIcon('#059669', 'Device GPS')}>
-                      <Popup>Captured Device GPS<br />{capLat}, {capLon} (±{record.gps_accuracy ?? '?'}m)</Popup>
-                    </Marker>
+                    <>
+                      <Circle
+                        center={[capLat, capLon]}
+                        radius={Number(record.gps_accuracy || 25)}
+                        pathOptions={{
+                          color: '#10b981',
+                          weight: 1.5,
+                          dashArray: '4, 4',
+                          fillColor: '#10b981',
+                          fillOpacity: 0.15
+                        }}
+                      />
+                      <Marker position={[capLat, capLon]} icon={makePinIcon('#059669', 'Device GPS')}>
+                        <Popup>Captured Device GPS ({record.gps_valid_readings_count || 1} readings)<br />{capLat}, {capLon} (±{record.gps_accuracy ?? '?'}m)</Popup>
+                      </Marker>
+                    </>
                   )}
                   {exifLat != null && exifLon != null && (
                     <Marker position={[exifLat, exifLon]} icon={makePinIcon('#7c3aed', 'EXIF GPS')}>
@@ -181,15 +213,21 @@ export default function AdminLandVerificationDetailModal({
                   )}
                 </MapContainer>
               </div>
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs grid grid-cols-2 gap-2">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-slate-400 uppercase text-[10px] font-bold block">Registered Parcel</span>
                   <span className="font-mono text-slate-800">{regLat.toFixed(5)}, {regLon.toFixed(5)}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 uppercase text-[10px] font-bold block">Captured Device GPS</span>
+                  <span className="text-slate-400 uppercase text-[10px] font-bold block">Device GPS (Median)</span>
                   <span className="font-mono text-slate-800">
                     {capLat != null ? `${capLat.toFixed(5)}, ${capLon.toFixed(5)} (±${record.gps_accuracy ?? '?'}m)` : 'Unavailable'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 uppercase text-[10px] font-bold block">Readings / MAD</span>
+                  <span className="font-mono text-slate-800">
+                    {record.gps_valid_readings_count || 0} valid • MAD {record.gps_mad_meters ?? 'N/A'}m
                   </span>
                 </div>
               </div>
@@ -201,17 +239,24 @@ export default function AdminLandVerificationDetailModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-emerald-600" />
-                <span>Verification Confidence Analysis</span>
+                <span>Location Evidence Score &amp; Spatial Analysis</span>
               </h4>
-              <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                record.confidence_category === 'High'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : record.confidence_category === 'Medium'
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'bg-rose-100 text-rose-800'
-              }`}>
-                Score: {record.confidence_score}/100 ({record.confidence_category} Confidence)
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {record.spatial_classification && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-200 text-slate-800">
+                    {record.spatial_classification.replace(/_/g, ' ')}
+                  </span>
+                )}
+                <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                  record.confidence_category === 'High'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : record.confidence_category === 'Medium'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-rose-100 text-rose-800'
+                }`}>
+                  Evidence Score: {record.confidence_score}/100 ({record.confidence_category} Evidence)
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">

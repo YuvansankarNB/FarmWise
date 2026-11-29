@@ -8,7 +8,7 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
   const [previewUrl, setPreviewUrl] = useState(null);
   const [surveyNo, setSurveyNo] = useState(defaultSurveyNo || '');
   const [isUploading, setIsUploading] = useState(false);
-  const [gpsState, setGpsState] = useState({ status: 'checking', lat: null, lon: null, accuracy: null });
+  const [gpsState, setGpsState] = useState({ status: 'checking', lat: null, lon: null, accuracy: null, readings: [] });
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -18,24 +18,41 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
   useEffect(() => {
     if (!isOpen) return;
     if (!navigator.geolocation) {
-      setGpsState({ status: 'unavailable', lat: null, lon: null, accuracy: null });
+      setGpsState({ status: 'unavailable', lat: null, lon: null, accuracy: null, readings: [] });
       return;
     }
-    setGpsState((prev) => ({ ...prev, status: 'checking' }));
-    navigator.geolocation.getCurrentPosition(
+    setGpsState({ status: 'checking', lat: null, lon: null, accuracy: null, readings: [] });
+    const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        setGpsState({
-          status: 'granted',
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lon: Number(pos.coords.longitude.toFixed(6)),
-          accuracy: Math.round(pos.coords.accuracy)
+        const reading = {
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Math.round(pos.coords.accuracy),
+          timestamp: new Date(pos.timestamp || Date.now()).toISOString()
+        };
+        setGpsState((prev) => {
+          const nextReadings = [...prev.readings, reading].slice(-8);
+          return {
+            status: 'granted',
+            lat: reading.latitude,
+            lon: reading.longitude,
+            accuracy: reading.accuracy,
+            readings: nextReadings
+          };
         });
       },
       () => {
-        setGpsState({ status: 'denied', lat: null, lon: null, accuracy: null });
+        setGpsState((prev) =>
+          prev.readings.length > 0
+            ? prev
+            : { status: 'denied', lat: null, lon: null, accuracy: null, readings: [] }
+        );
       },
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
     );
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -74,6 +91,7 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
         captured_latitude: gpsState.lat,
         captured_longitude: gpsState.lon,
         gps_accuracy: gpsState.accuracy,
+        gps_readings: gpsState.readings,
         gps_permission_status: gpsState.status
       });
       const activeCrop = uploadRes?.crop_analysis || detectedCrop;
@@ -226,9 +244,9 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
             <MapPin className="w-4 h-4 shrink-0" />
             <span>
               {gpsState.status === 'granted'
-                ? `Device GPS captured: ${gpsState.lat}°N, ${gpsState.lon}°E (±${gpsState.accuracy}m) — sent for Admin Land Verification.`
+                ? `Device GPS captured (${gpsState.readings.length} reading${gpsState.readings.length === 1 ? '' : 's'}): ${gpsState.lat}°N, ${gpsState.lon}°E (±${gpsState.accuracy}m)`
                 : gpsState.status === 'checking'
-                ? 'Detecting device GPS coordinates...'
+                ? 'Collecting high-accuracy device GPS readings...'
                 : 'Device GPS unavailable/denied — submission will be flagged as missing GPS evidence for admin review.'}
             </span>
           </div>

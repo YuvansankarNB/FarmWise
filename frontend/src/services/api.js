@@ -1067,6 +1067,9 @@ CONFIDENCE: <0.85 to 0.99>`;
       if (gpsMeta.captured_latitude != null) formData.append('captured_latitude', String(gpsMeta.captured_latitude));
       if (gpsMeta.captured_longitude != null) formData.append('captured_longitude', String(gpsMeta.captured_longitude));
       if (gpsMeta.gps_accuracy != null) formData.append('gps_accuracy', String(gpsMeta.gps_accuracy));
+      if (Array.isArray(gpsMeta.gps_readings) && gpsMeta.gps_readings.length > 0) {
+        formData.append('gps_readings', JSON.stringify(gpsMeta.gps_readings));
+      }
       if (gpsMeta.gps_permission_status) formData.append('gps_permission_status', gpsMeta.gps_permission_status);
       if (gpsMeta.farmer_id) formData.append('farmer_id', gpsMeta.farmer_id);
       if (gpsMeta.farmer_name) formData.append('farmer_name', gpsMeta.farmer_name);
