@@ -72,7 +72,7 @@ export default function SatelliteWaterIntelligence({ parcel, lang = 'en' }) {
               {sat.message || 'Satellite data currently unavailable.'}
             </p>
             <p className="text-slate-500">
-              Source: {sat.source || 'Copernicus Data Space Ecosystem'} • Parcel Area: {sat.parcel_area_sqm ? `${sat.parcel_area_sqm} m²` : 'Centroid'}
+              Source: {sat.source || 'Microsoft Planetary Computer (Sentinel-2 L2A)'} • Parcel Area: {sat.parcel_area_sqm ? `${sat.parcel_area_sqm} m²` : 'Centroid'}
             </p>
           </div>
         ) : (

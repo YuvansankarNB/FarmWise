@@ -1680,7 +1680,7 @@ If the question is in English, reply in English.`;
   // ─── SATELLITE CROP HEALTH & WATER STRESS INTELLIGENCE ───
   async getUnifiedGeospatialIntelligence(parcelId) {
     try {
-      const res = await axios.get(`${API_BASE}/geospatial/parcel/${encodeURIComponent(parcelId)}/intelligence`, { timeout: 25000 });
+      const res = await axios.get(`${API_BASE}/geospatial/parcel/${encodeURIComponent(parcelId)}/intelligence`, { timeout: 60000 });
       return res.data;
     } catch (e) {
       console.warn("Failed fetching geospatial intelligence:", e);
