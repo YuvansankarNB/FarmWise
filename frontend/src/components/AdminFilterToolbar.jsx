@@ -122,12 +122,17 @@ export default function AdminFilterToolbar({
             className="w-full py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
           >
             <option value="ALL">All Districts (38 TN)</option>
-            {(allDistricts.length > 0 ? allDistricts : districts.map((d) => ({ district: d, has_internal_dataset: true }))).map((dObj) => (
+            {(allDistricts.length > 0 ? allDistricts : districts.map((d) => ({ district: d, has_internal_dataset: true, internal_record_count: 0 }))).map((dObj) => (
               <option key={dObj.district} value={dObj.district}>
-                {dObj.district} {dObj.has_internal_dataset ? '★' : '(data.gov.in / Live)'}
+                {dObj.district} {dObj.has_internal_dataset
+                  ? `— Parcel Records${dObj.internal_record_count ? ` (${dObj.internal_record_count.toLocaleString()})` : ''}`
+                  : '— External (data.gov.in)'}
               </option>
             ))}
           </select>
+          <span className="text-[10px] text-emerald-700 font-medium block mt-0.5">
+            Parcel records: {(allDistricts.filter((d) => d.has_internal_dataset).map((d) => d.district).join(' & ')) || 'Tenkasi & Thoothukudi'}
+          </span>
         </div>
 
         {/* 2. Taluk */}
