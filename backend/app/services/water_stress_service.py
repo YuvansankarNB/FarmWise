@@ -1,5 +1,8 @@
+import json
 import requests
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from app.db.database import db
 from app.services.soil_service import soil_service
@@ -35,67 +38,110 @@ class WaterStressService:
     crop stage Kc, and Sentinel-2 NDMI/NDVI (when available).
     """
 
-    @staticmethod
-    def _fetch_open_meteo_water_telemetry(lat: float, lon: float) -> Optional[Dict[str, Any]]:
+    _water_cache: Dict[str, Dict[str, Any]] = {}
+    _cache_file = Path(__file__).resolve().parent.parent.parent / "cache" / "water_telemetry_cache.json"
+
+    @classmethod
+    def _load_cache(cls):
+        if not cls._water_cache and cls._cache_file.exists():
+            try:
+                with open(cls._cache_file, "r", encoding="utf-8") as f:
+                    cls._water_cache = json.load(f)
+            except Exception:
+                pass
+
+    @classmethod
+    def _save_cache(cls):
         try:
-            resp = requests.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": round(float(lat), 4),
-                    "longitude": round(float(lon), 4),
-                    "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation",
-                    "daily": "precipitation_sum,et0_fao_evapotranspiration,temperature_2m_max,temperature_2m_min",
-                    "past_days": 14,
-                    "forecast_days": 7,
-                    "timezone": "auto",
-                },
-                timeout=8.0,
-            )
-            if resp.status_code != 200:
-                return None
-            data = resp.json()
-            daily = data.get("daily", {})
-            times = daily.get("time", [])
-            precips = daily.get("precipitation_sum", [])
-            et0s = daily.get("et0_fao_evapotranspiration", [])
-            tmax = daily.get("temperature_2m_max", [])
+            cls._cache_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(cls._cache_file, "w", encoding="utf-8") as f:
+                json.dump(cls._water_cache, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
 
-            # Past 14 days vs next 7 days
-            past_count = max(0, len(times) - 7)
-            past_7d_rain = round(sum(float(x or 0) for x in precips[max(0, past_count - 7):past_count]), 2)
-            past_14d_rain = round(sum(float(x or 0) for x in precips[:past_count]), 2)
-            forecast_7d_rain = round(sum(float(x or 0) for x in precips[past_count:]), 2)
+    @classmethod
+    def _fetch_open_meteo_water_telemetry(cls, lat: float, lon: float) -> Optional[Dict[str, Any]]:
+        cls._load_cache()
+        cell_key = f"{round(float(lat), 2)}:{round(float(lon), 2)}"
+        cached_entry = cls._water_cache.get(cell_key)
+        if cached_entry:
+            try:
+                age_sec = (datetime.now(timezone.utc) - datetime.fromisoformat(cached_entry["retrieved_at"])).total_seconds()
+                if age_sec <= 1800:  # 30-min fresh cache
+                    return cached_entry
+            except Exception:
+                pass
 
-            valid_et0 = [float(x) for x in et0s[:past_count] if x is not None]
-            mean_et0 = round(sum(valid_et0) / len(valid_et0), 2) if valid_et0 else None
-            recent_et0_7d = round(sum(float(x or 0) for x in et0s[max(0, past_count - 7):past_count]), 2)
+        for attempt in range(2):
+            try:
+                resp = requests.get(
+                    "https://api.open-meteo.com/v1/forecast",
+                    headers={"User-Agent": "FarmWise-AI/1.0"},
+                    params={
+                        "latitude": round(float(lat), 4),
+                        "longitude": round(float(lon), 4),
+                        "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation",
+                        "daily": "precipitation_sum,et0_fao_evapotranspiration,temperature_2m_max,temperature_2m_min",
+                        "past_days": 14,
+                        "forecast_days": 7,
+                        "timezone": "auto",
+                    },
+                    timeout=10.0,
+                )
+                if resp.status_code != 200:
+                    time.sleep(0.5)
+                    continue
+                data = resp.json()
+                daily = data.get("daily", {})
+                times = daily.get("time", [])
+                precips = daily.get("precipitation_sum", [])
+                et0s = daily.get("et0_fao_evapotranspiration", [])
+                tmax = daily.get("temperature_2m_max", [])
 
-            cur = data.get("current", {})
-            return {
-                "available": True,
-                "source": "Open-Meteo Agro-Met API (Live)",
-                "temperature_c": cur.get("temperature_2m"),
-                "humidity_pct": cur.get("relative_humidity_2m"),
-                "wind_speed_kmh": cur.get("wind_speed_10m"),
-                "recent_7d_rainfall_mm": past_7d_rain,
-                "recent_14d_rainfall_mm": past_14d_rain,
-                "forecast_7d_rainfall_mm": forecast_7d_rain,
-                "mean_daily_et0_mm": mean_et0,
-                "recent_7d_et0_mm": recent_et0_7d,
-                "max_temp_7d_c": max([float(x) for x in tmax[past_count:] if x is not None], default=None),
-                "daily_series": [
-                    {
-                        "date": times[i],
-                        "rain_mm": precips[i] if i < len(precips) else 0.0,
-                        "et0_mm": et0s[i] if i < len(et0s) else None,
-                    }
-                    for i in range(len(times))
-                ],
-                "retrieved_at": datetime.now(timezone.utc).isoformat(),
-            }
-        except Exception as e:
-            print(f"[WARN] Open-Meteo water telemetry error: {e}")
-            return None
+                past_count = max(0, len(times) - 7)
+                past_7d_rain = round(sum(float(x or 0) for x in precips[max(0, past_count - 7):past_count]), 2)
+                past_14d_rain = round(sum(float(x or 0) for x in precips[:past_count]), 2)
+                forecast_7d_rain = round(sum(float(x or 0) for x in precips[past_count:]), 2)
+
+                valid_et0 = [float(x) for x in et0s[:past_count] if x is not None]
+                mean_et0 = round(sum(valid_et0) / len(valid_et0), 2) if valid_et0 else None
+                recent_et0_7d = round(sum(float(x or 0) for x in et0s[max(0, past_count - 7):past_count]), 2)
+
+                cur = data.get("current", {})
+                result = {
+                    "available": True,
+                    "source": "Open-Meteo Agro-Met API (Live)",
+                    "temperature_c": cur.get("temperature_2m"),
+                    "humidity_pct": cur.get("relative_humidity_2m"),
+                    "wind_speed_kmh": cur.get("wind_speed_10m"),
+                    "recent_7d_rainfall_mm": past_7d_rain,
+                    "recent_14d_rainfall_mm": past_14d_rain,
+                    "forecast_7d_rainfall_mm": forecast_7d_rain,
+                    "mean_daily_et0_mm": mean_et0,
+                    "recent_7d_et0_mm": recent_et0_7d,
+                    "max_temp_7d_c": max([float(x) for x in tmax[past_count:] if x is not None], default=None),
+                    "daily_series": [
+                        {
+                            "date": times[i],
+                            "rain_mm": precips[i] if i < len(precips) else 0.0,
+                            "et0_mm": et0s[i] if i < len(et0s) else None,
+                        }
+                        for i in range(len(times))
+                    ],
+                    "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                }
+                cls._water_cache[cell_key] = result
+                cls._save_cache()
+                return result
+            except Exception as e:
+                print(f"[WARN] Open-Meteo water telemetry attempt {attempt+1} error: {e}")
+                time.sleep(0.5)
+
+        if cached_entry:
+            fallback = dict(cached_entry)
+            fallback["source"] = "Open-Meteo Agro-Met API (Cached)"
+            return fallback
+        return None
 
     @staticmethod
     def _lookup_kc(crop_name: Optional[str], stage: Optional[str]) -> Optional[float]:
