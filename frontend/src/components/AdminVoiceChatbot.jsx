@@ -46,6 +46,8 @@ export default function AdminVoiceChatbot({
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [speakingIdx, setSpeakingIdx] = useState(null);
+  const [availableVoices, setAvailableVoices] = useState([]);
   const [voiceStatus, setVoiceStatus] = useState('');
 
   const mediaRecorderRef = useRef(null);
@@ -53,6 +55,19 @@ export default function AdminVoiceChatbot({
   const recognitionRef = useRef(null);
   const scrollRef = useRef(null);
   const executeCommandRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const v = window.speechSynthesis.getVoices();
+      if (v && v.length > 0) setAvailableVoices(v);
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -71,16 +86,26 @@ export default function AdminVoiceChatbot({
     };
   }, []);
 
-  const speakText = useCallback((text) => {
-    if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingIdx(null);
+  }, []);
+
+  const speakText = useCallback((text, msgIdx = null, force = false) => {
+    if ((!ttsEnabled && !force) || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!text) return;
     try {
       window.speechSynthesis.cancel();
-      const hasTamil = /[\u0B80-\u0BFF]/.test(text || '');
+      const hasTamil = /[\u0B80-\u0BFF]/.test(text);
       const targetLang = hasTamil ? 'ta-IN' : 'en-IN';
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = targetLang;
       utterance.rate = hasTamil ? 0.92 : 0.98;
-      const voices = window.speechSynthesis.getVoices();
+      utterance.pitch = 1.0;
+
+      const voices = availableVoices.length > 0 ? availableVoices : window.speechSynthesis.getVoices();
       if (voices && voices.length > 0) {
         const matchVoice = hasTamil
           ? (voices.find((v) => v.lang.toLowerCase() === 'ta-in' || v.lang.toLowerCase().startsWith('ta')) ||
@@ -89,11 +114,17 @@ export default function AdminVoiceChatbot({
              voices.find((v) => v.lang.toLowerCase().startsWith('en')));
         if (matchVoice) utterance.voice = matchVoice;
       }
+
+      utterance.onstart = () => setSpeakingIdx(msgIdx);
+      utterance.onend = () => setSpeakingIdx(null);
+      utterance.onerror = () => setSpeakingIdx(null);
+
       window.speechSynthesis.speak(utterance);
     } catch (e) {
       console.warn('SpeechSynthesis unavailable:', e);
+      setSpeakingIdx(null);
     }
-  }, [ttsEnabled]);
+  }, [ttsEnabled, availableVoices]);
 
   const executeCommand = useCallback(async (commandText) => {
     const trimmed = (commandText || '').trim();
@@ -118,16 +149,19 @@ export default function AdminVoiceChatbot({
       });
 
       const replyText = res.reply || (lang === 'ta' ? 'GIS வடிகட்டிகள் புதுப்பிக்கப்பட்டன.' : 'GIS filters updated.');
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          text: replyText,
-          meta: res.parser === 'groq-llm' ? 'Groq LLM' : 'GIS NLU',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }
-      ]);
-      speakText(replyText);
+      setMessages((prev) => {
+        const next = [
+          ...prev,
+          {
+            role: 'assistant',
+            text: replyText,
+            meta: res.parser === 'groq-llm' ? 'Groq LLM' : 'GIS NLU',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          }
+        ];
+        speakText(replyText, next.length - 1);
+        return next;
+      });
     } catch (err) {
       console.error('GIS chat error:', err);
       const errText = lang === 'ta'
@@ -289,9 +323,9 @@ export default function AdminVoiceChatbot({
     }
   };
 
-  const handleToggleLanguage = () => {
-    const nextLang = lang === 'en' ? 'ta' : 'en';
+  const handleSelectLanguage = (nextLang) => {
     setLang(nextLang);
+    stopSpeaking();
     setMessages((prev) => (prev.length <= 1 ? [getWelcomeMessage(nextLang)] : prev));
   };
 
@@ -333,18 +367,35 @@ export default function AdminVoiceChatbot({
               </div>
             </div>
             <div className="flex items-center gap-1">
+              <div className="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => handleSelectLanguage('en')}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                    lang === 'en' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  English
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLanguage('ta')}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                    lang === 'ta' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  தமிழ்
+                </button>
+              </div>
               <button
-                onClick={handleToggleLanguage}
-                title="Switch Language (English / தமிழ்)"
-                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-emerald-300 flex items-center gap-1 cursor-pointer"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span>{lang === 'ta' ? 'தமிழ்' : 'EN'}</span>
-              </button>
-              <button
-                onClick={() => setTtsEnabled((v) => !v)}
-                title={ttsEnabled ? 'Mute voice response' : 'Enable voice response'}
-                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                onClick={() => {
+                  if (ttsEnabled) stopSpeaking();
+                  setTtsEnabled((v) => !v);
+                }}
+                title={ttsEnabled ? 'Auto-speak ON (click to mute)' : 'Auto-speak OFF (click to enable)'}
+                className={`p-1.5 rounded-lg cursor-pointer ${
+                  ttsEnabled ? 'bg-emerald-700/60 text-emerald-200 hover:bg-emerald-700' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                }`}
               >
                 {ttsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               </button>
@@ -391,9 +442,22 @@ export default function AdminVoiceChatbot({
                   }`}
                 >
                   <p>{m.text}</p>
-                  <div className={`mt-1 text-[10px] flex items-center gap-2 ${m.role === 'user' ? 'text-emerald-100' : 'text-slate-400'}`}>
-                    <span>{m.timestamp}</span>
-                    {m.meta && <span className="font-semibold text-emerald-700">{m.meta}</span>}
+                  <div className={`mt-1 text-[10px] flex items-center justify-between gap-2 ${m.role === 'user' ? 'text-emerald-100' : 'text-slate-400'}`}>
+                    <div className="flex items-center gap-2">
+                      <span>{m.timestamp}</span>
+                      {m.meta && <span className="font-semibold text-emerald-700">{m.meta}</span>}
+                    </div>
+                    {m.role === 'assistant' && (
+                      <button
+                        type="button"
+                        onClick={() => (speakingIdx === idx ? stopSpeaking() : speakText(m.text, idx, true))}
+                        title={speakingIdx === idx ? 'Stop speaking' : 'Speak aloud'}
+                        className="flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                      >
+                        {speakingIdx === idx ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                        <span>{speakingIdx === idx ? (lang === 'ta' ? 'நிறுத்து' : 'Stop') : (lang === 'ta' ? 'பேசு' : 'Speak')}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
