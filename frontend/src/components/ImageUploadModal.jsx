@@ -1,14 +1,42 @@
-import React, { useState, useRef } from 'react';
-import { X, UploadCloud, Camera, CheckCircle2, Loader2, Sparkles, ArrowRight } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { X, UploadCloud, Camera, CheckCircle2, Loader2, Sparkles, ArrowRight, MapPin } from 'lucide-react';
 import { api, createGroundedAdvisory, detectCropFromImage } from '../services/api';
 
-export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, lang = 'en' }) {
+export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, lang = 'en', defaultSurveyNo = '' }) {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
-  const [surveyNo, setSurveyNo] = useState('');
+  const [surveyNo, setSurveyNo] = useState(defaultSurveyNo || '');
   const [isUploading, setIsUploading] = useState(false);
+  const [gpsState, setGpsState] = useState({ status: 'checking', lat: null, lon: null, accuracy: null });
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (defaultSurveyNo) setSurveyNo(defaultSurveyNo);
+  }, [defaultSurveyNo]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!navigator.geolocation) {
+      setGpsState({ status: 'unavailable', lat: null, lon: null, accuracy: null });
+      return;
+    }
+    setGpsState((prev) => ({ ...prev, status: 'checking' }));
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsState({
+          status: 'granted',
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lon: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Math.round(pos.coords.accuracy)
+        });
+      },
+      () => {
+        setGpsState({ status: 'denied', lat: null, lon: null, accuracy: null });
+      },
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+    );
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -40,8 +68,14 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
     const detectedCrop = detectCropFromImage(selectedFile.name);
 
     try {
-      // 2. Upload photo and execute live Google Gemini Multimodal Vision analysis
-      const uploadRes = await api.uploadPhoto(selectedFile);
+      // 2. Upload photo with GPS telemetry for Admin Land Verification & Vision analysis
+      const uploadRes = await api.uploadPhoto(selectedFile, {
+        survey_number: sNo,
+        captured_latitude: gpsState.lat,
+        captured_longitude: gpsState.lon,
+        gps_accuracy: gpsState.accuracy,
+        gps_permission_status: gpsState.status
+      });
       const activeCrop = uploadRes?.crop_analysis || detectedCrop;
       
       // 3. Trigger advisory pipeline
@@ -67,6 +101,9 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
           advisoryRes.parcel.recorded_crop = activeCrop.crop_name;
           advisoryRes.parcel.recorded_stage = activeCrop.growth_stage;
           advisoryRes.parcel.image_url = previewUrl || uploadRes.s3_url || uploadRes.local_url;
+        }
+        if (uploadRes?.land_verification) {
+          advisoryRes.land_verification = uploadRes.land_verification;
         }
       }
 
@@ -178,6 +215,22 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
             <p className="text-[11px] text-slate-400 mt-1">
               {lang === 'ta' ? 'புல எண் தராவிடில் நில ஆயத்தொலைவுகள் மூலம் தானாக கண்டறியப்படும்.' : 'If omitted, system uses parcel coordinates or default sample parcel #1342.'}
             </p>
+          </div>
+
+          {/* GPS Geolocation Status */}
+          <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+            gpsState.status === 'granted'
+              ? 'bg-sky-50 border-sky-200 text-sky-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}>
+            <MapPin className="w-4 h-4 shrink-0" />
+            <span>
+              {gpsState.status === 'granted'
+                ? `Device GPS captured: ${gpsState.lat}°N, ${gpsState.lon}°E (±${gpsState.accuracy}m) — sent for Admin Land Verification.`
+                : gpsState.status === 'checking'
+                ? 'Detecting device GPS coordinates...'
+                : 'Device GPS unavailable/denied — submission will be flagged as missing GPS evidence for admin review.'}
+            </span>
           </div>
 
           {/* Cloud & Model Tag */}

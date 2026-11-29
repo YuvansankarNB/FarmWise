@@ -12,6 +12,7 @@ import AdminRecordTable from './AdminRecordTable';
 import AdminRecordDetailModal from './AdminRecordDetailModal';
 import AdminRecommendationInsights from './AdminRecommendationInsights';
 import AdminVoiceChatbot from './AdminVoiceChatbot';
+import AdminLandVerificationSection from './AdminLandVerificationSection';
 
 export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   // State for Filters
@@ -443,6 +444,9 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
             <AdminRecommendationInsights analyticsData={recommendationAnalytics} />
           </div>
         )}
+
+        {/* 4b. GPS-Based Land Image Verification Section */}
+        <AdminLandVerificationSection />
 
         {/* 5. Crop Record Management Table */}
         <div className="space-y-2">

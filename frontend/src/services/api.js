@@ -900,8 +900,8 @@ export const api = {
     _lastUploadedCropAnalysis = null;
   },
 
-  // Upload field photo directly to AWS S3 & backend
-  async uploadPhoto(file) {
+  // Upload field photo directly to AWS S3 & backend (+ GPS Land Verification)
+  async uploadPhoto(file, gpsMeta = {}) {
     const blobUrl = URL.createObjectURL(file);
     _lastUploadedCropAnalysis = null; // Clear previous upload cache immediately
 
@@ -1059,9 +1059,18 @@ CONFIDENCE: <0.85 to 0.99>`;
 
     // 2. Also ensure local FastAPI backend has the file if running
     let localSaveFilename = s3Filename || file.name;
+    let landVerification = null;
     try {
       const formData = new FormData();
       formData.append('file', file);
+      if (gpsMeta.survey_number) formData.append('survey_number', gpsMeta.survey_number);
+      if (gpsMeta.captured_latitude != null) formData.append('captured_latitude', String(gpsMeta.captured_latitude));
+      if (gpsMeta.captured_longitude != null) formData.append('captured_longitude', String(gpsMeta.captured_longitude));
+      if (gpsMeta.gps_accuracy != null) formData.append('gps_accuracy', String(gpsMeta.gps_accuracy));
+      if (gpsMeta.gps_permission_status) formData.append('gps_permission_status', gpsMeta.gps_permission_status);
+      if (gpsMeta.farmer_id) formData.append('farmer_id', gpsMeta.farmer_id);
+      if (gpsMeta.farmer_name) formData.append('farmer_name', gpsMeta.farmer_name);
+
       const res = await axios.post(`${API_BASE}/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 8000
@@ -1071,6 +1080,9 @@ CONFIDENCE: <0.85 to 0.99>`;
         if (!s3Url && res.data.s3_url) s3Url = res.data.s3_url;
         if (!geminiCropAnalysis && res.data.crop_analysis && res.data.crop_analysis.crop_name) {
           _lastUploadedCropAnalysis = res.data.crop_analysis;
+        }
+        if (res.data.land_verification) {
+          landVerification = res.data.land_verification;
         }
       }
     } catch (e) {
@@ -1085,7 +1097,8 @@ CONFIDENCE: <0.85 to 0.99>`;
       local_url: blobUrl,
       s3_url: s3Url || `https://fai-tce-team06-uploads.s3.ap-south-1.amazonaws.com/fai-tce-team06-crops/${file.name}`,
       status: "ready",
-      crop_analysis: finalCrop
+      crop_analysis: finalCrop,
+      land_verification: landVerification
     };
   },
 
@@ -1620,6 +1633,44 @@ If the question is in English, reply in English.`;
     } catch (e) {
       console.warn("Failed fetching district intelligence:", e);
       return null;
+    }
+  },
+
+  // ─── GPS-BASED LAND IMAGE VERIFICATION APIS ───
+  async getLandVerifications(filters = {}) {
+    try {
+      const params = new URLSearchParams();
+      Object.entries(filters).forEach(([k, v]) => {
+        if (v && v !== 'ALL') params.append(k, v);
+      });
+      const res = await axios.get(`${API_BASE}/admin/land-verifications?${params.toString()}`, { timeout: 8000 });
+      return res.data;
+    } catch (e) {
+      console.warn("Failed fetching land verifications:", e);
+      return { summary: { total: 0, pending: 0, approved: 0, rejected: 0, confidence_distribution: {} }, records: [] };
+    }
+  },
+
+  async getLandVerificationDetail(verificationId) {
+    const res = await axios.get(`${API_BASE}/admin/land-verifications/${encodeURIComponent(verificationId)}`, { timeout: 8000 });
+    return res.data;
+  },
+
+  async updateLandVerificationStatus(verificationId, payload) {
+    const res = await axios.put(
+      `${API_BASE}/admin/land-verifications/${encodeURIComponent(verificationId)}/status`,
+      payload,
+      { timeout: 8000 }
+    );
+    return res.data;
+  },
+
+  async getParcelVerificationStatus(surveyNumber) {
+    try {
+      const res = await axios.get(`${API_BASE}/parcels/${encodeURIComponent(surveyNumber)}/verification-status`, { timeout: 6000 });
+      return res.data;
+    } catch (e) {
+      return { has_submission: false, parcel_number: surveyNumber };
     }
   },
 

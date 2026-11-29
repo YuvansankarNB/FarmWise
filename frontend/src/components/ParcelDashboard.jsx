@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { MapPin, Calendar, Layers, Share2, Printer, ChevronRight, Camera, Sparkles, X, ExternalLink } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { MapPin, Calendar, Layers, Share2, Printer, ChevronRight, Camera, Sparkles, X, ExternalLink, ShieldCheck, AlertTriangle, Clock } from 'lucide-react';
 import ParcelMap from './ParcelMap';
 import CropAnalysisCard from './CropAnalysisCard';
 import WeatherCard from './WeatherCard';
@@ -9,13 +9,32 @@ import SmartCropRecommendations from './SmartCropRecommendations';
 import DecisionTraceModal from './DecisionTraceModal';
 import PrintableTraceReport from './PrintableTraceReport';
 import { translations, tCrop, tStage, tStatus } from '../utils/translations';
-import { getMediaUrl, getCropSampleFallback } from '../services/api';
+import { api, getMediaUrl, getCropSampleFallback } from '../services/api';
 
 
-export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch }) {
+export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch, onOpenUpload = () => {} }) {
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
+  const [landVerif, setLandVerif] = useState(advisoryData?.land_verification || null);
   const t = translations[lang] || translations.en;
+
+  useEffect(() => {
+    let mounted = true;
+    if (advisoryData?.land_verification) {
+      setLandVerif(advisoryData.land_verification);
+      return;
+    }
+    const sNo = advisoryData?.parcel?.survey_number;
+    if (!sNo) return;
+    api.getParcelVerificationStatus(sNo).then((res) => {
+      if (mounted && res?.has_submission && res.record) {
+        setLandVerif(res.record);
+      } else if (mounted) {
+        setLandVerif(null);
+      }
+    });
+    return () => { mounted = false; };
+  }, [advisoryData?.parcel?.survey_number, advisoryData?.land_verification]);
 
   if (!advisoryData || !advisoryData.parcel) return null;
 
@@ -77,6 +96,70 @@ export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch
             </div>
           </div>
         </div>
+
+        {/* Farmer-Side Land Image Verification Status Banner */}
+        {landVerif && (
+          <div className={`rounded-3xl p-4 sm:p-5 border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            landVerif.verification_status === 'Approved'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              : landVerif.verification_status === 'Rejected'
+              ? 'bg-rose-50 border-rose-200 text-rose-950'
+              : landVerif.verification_status === 'Requires Additional Evidence'
+              ? 'bg-amber-50 border-amber-200 text-amber-950'
+              : 'bg-sky-50 border-sky-200 text-sky-950'
+          }`}>
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5">
+                {landVerif.verification_status === 'Approved' ? (
+                  <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                ) : landVerif.verification_status === 'Rejected' || landVerif.verification_status === 'Requires Additional Evidence' ? (
+                  <AlertTriangle className="w-5 h-5 text-rose-700" />
+                ) : (
+                  <Clock className="w-5 h-5 text-sky-700" />
+                )}
+              </div>
+              <div className="space-y-1 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-sm">
+                    {lang === 'ta' ? 'நிலப் புகைப்பட சரிபார்ப்பு நிலை:' : 'Land Image Verification Status:'}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full font-bold bg-white/80 border border-current/20">
+                    {landVerif.verification_status === 'Pending'
+                      ? 'Pending Verification'
+                      : landVerif.verification_status === 'Requires Additional Evidence'
+                      ? 'Additional Evidence Required'
+                      : landVerif.verification_status}
+                  </span>
+                  <span className="font-mono text-[11px] opacity-75">ID: {landVerif.verification_id}</span>
+                </div>
+                {landVerif.distance_meters != null && (
+                  <p className="opacity-85">
+                    GPS Distance from Parcel: <b>{landVerif.distance_meters}m</b> • Confidence: <b>{landVerif.confidence_score}/100 ({landVerif.confidence_category})</b>
+                  </p>
+                )}
+                {landVerif.verification_status === 'Rejected' && landVerif.rejection_reason && (
+                  <p className="font-semibold text-rose-800">
+                    Rejection Reason: {landVerif.rejection_reason}
+                  </p>
+                )}
+                {landVerif.verification_status === 'Requires Additional Evidence' && landVerif.admin_remarks && (
+                  <p className="font-semibold text-amber-900">
+                    Officer Note: {landVerif.admin_remarks}
+                  </p>
+                )}
+              </div>
+            </div>
+            {(landVerif.verification_status === 'Requires Additional Evidence' || landVerif.verification_status === 'Rejected') && (
+              <button
+                onClick={onOpenUpload}
+                className="shrink-0 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{lang === 'ta' ? 'புதிய படம் பதிவேற்றுக' : 'Submit Another Image'}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Main Grid: Left (Map & Photo) | Right (Phenotype & Weather) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

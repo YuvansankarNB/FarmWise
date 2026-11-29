@@ -121,9 +121,20 @@ def get_parcel_weather(survey_number: str):
         lat, lon = parcel.latitude, parcel.longitude
     return weather_service.get_weather(lat, lon)
 
+from app.services.land_verification_service import land_verification_service
+
 @app.post("/api/upload")
-async def upload_field_photo(file: UploadFile = File(...)):
-    """Receives farmer field photo, stores locally, triggers AWS S3 backup, and runs multimodal Vision Agent."""
+async def upload_field_photo(
+    file: UploadFile = File(...),
+    survey_number: Optional[str] = Form(None),
+    captured_latitude: Optional[float] = Form(None),
+    captured_longitude: Optional[float] = Form(None),
+    gps_accuracy: Optional[float] = Form(None),
+    gps_permission_status: Optional[str] = Form("granted"),
+    farmer_id: Optional[str] = Form(None),
+    farmer_name: Optional[str] = Form(None)
+):
+    """Receives farmer field photo, stores locally, triggers AWS S3 backup, runs Vision Agent & GPS verification."""
     ext = file.filename.split(".")[-1] if "." in file.filename else "jpg"
     unique_filename = f"field_photo_{uuid.uuid4().hex[:10]}.{ext}"
     local_save_path = uploads_dir / unique_filename
@@ -132,7 +143,8 @@ async def upload_field_photo(file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, buffer)
 
     # Trigger AWS S3 upload
-    s3_url = aws_service.upload_image(str(local_save_path), object_name=f"fai-tce-team06-crops/{unique_filename}")
+    object_key = f"fai-tce-team06-crops/{unique_filename}"
+    s3_url = aws_service.upload_image(str(local_save_path), object_name=object_key)
 
     # Immediately execute Multimodal Vision Agent on the uploaded image
     analyzed_state = image_agent.analyze_image({
@@ -142,12 +154,28 @@ async def upload_field_photo(file: UploadFile = File(...)):
     })
     crop_analysis = analyzed_state.get("crop_analysis")
 
+    # Create Pending Land Image Verification record
+    land_verification = land_verification_service.submit_verification(
+        survey_number=survey_number or "1342",
+        image_path=str(local_save_path),
+        image_url=f"/uploads/{unique_filename}",
+        s3_object_key=object_key,
+        captured_latitude=captured_latitude,
+        captured_longitude=captured_longitude,
+        gps_accuracy=gps_accuracy,
+        gps_permission_status=gps_permission_status or "unavailable",
+        farmer_id=farmer_id,
+        farmer_name=farmer_name,
+        original_filename=file.filename,
+    )
+
     return {
         "filename": unique_filename,
         "local_url": f"/uploads/{unique_filename}",
         "s3_url": s3_url,
         "status": "ready",
-        "crop_analysis": crop_analysis
+        "crop_analysis": crop_analysis,
+        "land_verification": land_verification
     }
 
 @app.post("/api/advisory/run", response_model=AdvisoryOutput)
@@ -571,6 +599,64 @@ def get_district_intelligence(
 def get_external_sources():
     """Returns verified status, URLs, and authorization requirements of external government sources."""
     return {"sources": get_source_registry()}
+
+class LandVerificationStatusPayload(BaseModel):
+    status: str
+    admin_id: Optional[str] = "ADMIN-OFFICER-01"
+    admin_remarks: Optional[str] = None
+    rejection_reason: Optional[str] = None
+
+@app.get("/api/admin/land-verifications")
+def list_land_verifications(
+    district: Optional[str] = Query(default=None),
+    village: Optional[str] = Query(default=None),
+    confidence: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
+    parcel_number: Optional[str] = Query(default=None)
+):
+    """Lists farmer land image verification submissions with summary metrics and filtering."""
+    return land_verification_service.list_verifications(
+        district=district,
+        village=village,
+        confidence=confidence,
+        status=status,
+        search=search,
+        parcel_number=parcel_number
+    )
+
+@app.get("/api/admin/land-verifications/{verification_id}")
+def get_land_verification_detail(verification_id: str):
+    """Returns full GPS, EXIF, polygon, and confidence breakdown for a single land verification."""
+    rec = land_verification_service.get_verification(verification_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail=f"Verification '{verification_id}' not found.")
+    return rec
+
+@app.put("/api/admin/land-verifications/{verification_id}/status")
+def update_land_verification_status(verification_id: str, payload: LandVerificationStatusPayload):
+    """Updates land verification status (Approved, Rejected, Under Review, Requires Additional Evidence)."""
+    try:
+        updated = land_verification_service.update_status(
+            verification_id=verification_id,
+            status=payload.status,
+            admin_id=payload.admin_id or "ADMIN-OFFICER-01",
+            admin_remarks=payload.admin_remarks,
+            rejection_reason=payload.rejection_reason
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Verification '{verification_id}' not found.")
+    return {"status": "success", "record": updated}
+
+@app.get("/api/parcels/{survey_number}/verification-status")
+def get_farmer_parcel_verification_status(survey_number: str):
+    """Returns the latest land image verification status for a farmer's parcel."""
+    latest = land_verification_service.get_latest_for_parcel(survey_number)
+    if not latest:
+        return {"has_submission": False, "parcel_number": survey_number}
+    return {"has_submission": True, "record": latest}
 
 # ─────────────────────────────────────────────────────────────
 # AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION APIS

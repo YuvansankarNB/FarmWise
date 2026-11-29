@@ -277,6 +277,7 @@ export default function App() {
                 lang={lang}
                 advisoryData={advisoryData}
                 onNewSearch={loadParcelAdvisory}
+                onOpenUpload={() => setIsUploadOpen(true)}
               />
             )}
           </>
@@ -296,6 +297,7 @@ export default function App() {
         onClose={() => setIsUploadOpen(false)}
         onUploadComplete={handleUploadComplete}
         lang={lang}
+        defaultSurveyNo={selectedSurvey || advisoryData?.parcel?.survey_number || ''}
       />
 
       <MarketPricesModal
