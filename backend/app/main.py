@@ -541,6 +541,37 @@ def admin_gis_voice_chat(payload: GISChatRequest):
         language=payload.language
     )
 
+from app.services.district_data_service import district_data_service
+from app.services.data_source_registry import get_source_registry
+
+@app.get("/api/admin/districts")
+def get_all_tn_districts():
+    """Returns all 38 districts of Tamil Nadu with LGD codes, centroids, and internal dataset coverage."""
+    districts = district_data_service.list_all_districts()
+    return {"total_districts": len(districts), "districts": districts}
+
+@app.get("/api/admin/districts/{district}/intelligence")
+def get_district_intelligence(
+    district: str,
+    categories: Optional[str] = Query(default=None),
+    crop: Optional[str] = Query(default=None),
+    compare: Optional[str] = Query(default=None)
+):
+    """Mandatory DB-first, external-fallback multi-district agricultural intelligence endpoint."""
+    cat_list = [c.strip() for c in categories.split(",")] if categories else None
+    compare_list = [d.strip() for d in compare.split(",")] if compare else None
+    return district_data_service.query_district_intelligence(
+        district=district,
+        categories=cat_list,
+        crop=crop,
+        compare_districts=compare_list
+    )
+
+@app.get("/api/admin/external-sources")
+def get_external_sources():
+    """Returns verified status, URLs, and authorization requirements of external government sources."""
+    return {"sources": get_source_registry()}
+
 # ─────────────────────────────────────────────────────────────
 # AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION APIS
 # ─────────────────────────────────────────────────────────────

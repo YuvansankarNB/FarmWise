@@ -1597,6 +1597,32 @@ If the question is in English, reply in English.`;
     return res.data;
   },
 
+  async getAllTnDistricts() {
+    try {
+      const res = await axios.get(`${API_BASE}/admin/districts`, { timeout: 8000 });
+      if (res.data && res.data.districts) return res.data.districts;
+    } catch (e) {
+      console.warn("Failed fetching 38 TN districts:", e);
+    }
+    return [];
+  },
+
+  async getDistrictIntelligence(district, categories = null, crop = null) {
+    try {
+      const params = new URLSearchParams();
+      if (categories) params.append('categories', Array.isArray(categories) ? categories.join(',') : categories);
+      if (crop && crop !== 'ALL') params.append('crop', crop);
+      const res = await axios.get(
+        `${API_BASE}/admin/districts/${encodeURIComponent(district)}/intelligence?${params.toString()}`,
+        { timeout: 12000 }
+      );
+      return res.data;
+    } catch (e) {
+      console.warn("Failed fetching district intelligence:", e);
+      return null;
+    }
+  },
+
   // ─── AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION ───
   async getCropRecommendations(surveyNumber = '1342', landArea = 1.0, season = null) {
     try {
