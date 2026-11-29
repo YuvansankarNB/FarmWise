@@ -15,9 +15,10 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Install system dependencies (curl for healthchecks)
+# Install system dependencies (curl for healthchecks, libexpat1 for rasterio/GDAL)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    libexpat1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy and install python dependencies
