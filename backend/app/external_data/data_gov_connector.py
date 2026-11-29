@@ -39,11 +39,11 @@ class DataGovConnector(BaseExternalConnector):
         if crop:
             params["filters[crop]"] = crop
 
-        raw = self._http_get_json(url, params=params, timeout=6.0, retries=1)
+        raw = self._http_get_json(url, params=params, timeout=12.0, retries=1)
         if not raw or not isinstance(raw.get("records"), list):
             return self.unavailable_response(
                 district=district,
-                reason=f"data.gov.in did not return valid crop statistics for {district}.",
+                reason=f"data.gov.in timed out or did not return valid crop production statistics (1997+) for {district}.",
             )
 
         records = raw.get("records", [])

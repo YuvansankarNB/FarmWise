@@ -30,7 +30,7 @@ class AgmarknetConnector(BaseExternalConnector):
             if crop:
                 params["filters[commodity]"] = crop
 
-            raw = self._http_get_json(url, params=params, timeout=6.0, retries=1)
+            raw = self._http_get_json(url, params=params, timeout=12.0, retries=1)
             if raw and isinstance(raw.get("records"), list) and len(raw["records"]) > 0:
                 recs = raw["records"]
                 res = normalize_record(
