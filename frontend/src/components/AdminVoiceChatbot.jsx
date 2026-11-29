@@ -56,6 +56,7 @@ export default function AdminVoiceChatbot({
   const recognitionRef = useRef(null);
   const scrollRef = useRef(null);
   const executeCommandRef = useRef(null);
+  const utteranceRef = useRef(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -111,31 +112,61 @@ export default function AdminVoiceChatbot({
     if ((!ttsEnabled && !force) || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (!text) return;
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      const wasBusy = synth.speaking || synth.pending;
+      if (wasBusy) {
+        synth.cancel();
+      }
+
       const hasTamil = /[\u0B80-\u0BFF]/.test(text);
       const cleanSpeech = sanitizeForSpeech(text, hasTamil);
       if (!cleanSpeech) return;
-      const targetLang = hasTamil ? 'ta-IN' : 'en-IN';
-      const utterance = new SpeechSynthesisUtterance(cleanSpeech);
-      utterance.lang = targetLang;
-      utterance.rate = hasTamil ? 0.92 : 0.98;
-      utterance.pitch = 1.0;
 
-      const voices = availableVoices.length > 0 ? availableVoices : window.speechSynthesis.getVoices();
-      if (voices && voices.length > 0) {
-        const matchVoice = hasTamil
-          ? (voices.find((v) => v.lang.toLowerCase() === 'ta-in' || v.lang.toLowerCase().startsWith('ta')) ||
-             voices.find((v) => v.name.toLowerCase().includes('tamil')))
-          : (voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
-             voices.find((v) => v.lang.toLowerCase().startsWith('en')));
-        if (matchVoice) utterance.voice = matchVoice;
+      const doSpeak = () => {
+        const utterance = new SpeechSynthesisUtterance(cleanSpeech);
+        utterance.lang = hasTamil ? 'ta-IN' : 'en-IN';
+        utterance.rate = hasTamil ? 0.92 : 0.98;
+        utterance.pitch = 1.0;
+        utterance.volume = 1.0;
+
+        const voices = availableVoices.length > 0 ? availableVoices : synth.getVoices();
+        if (voices && voices.length > 0) {
+          const matchVoice = hasTamil
+            ? (voices.find((v) => v.lang.toLowerCase() === 'ta-in' || v.lang.toLowerCase().startsWith('ta')) ||
+               voices.find((v) => v.name.toLowerCase().includes('tamil')))
+            : (voices.find((v) => v.lang.toLowerCase() === 'en-in') ||
+               voices.find((v) => v.lang.toLowerCase().startsWith('en')));
+          if (matchVoice) {
+            utterance.voice = matchVoice;
+          } else if (hasTamil) {
+            setVoiceStatus('Note: No Tamil (ta-IN) TTS voice installed on this system; browser default voice used.');
+          }
+        }
+
+        utterance.onstart = () => setSpeakingIdx(msgIdx);
+        utterance.onend = () => {
+          utteranceRef.current = null;
+          setSpeakingIdx(null);
+        };
+        utterance.onerror = (ev) => {
+          console.warn('[AdminVoice] SpeechSynthesis error:', ev?.error);
+          utteranceRef.current = null;
+          setSpeakingIdx(null);
+        };
+
+        // Keep strong ref to prevent Chrome GC bug
+        utteranceRef.current = utterance;
+        synth.speak(utterance);
+        if (synth.paused) {
+          synth.resume();
+        }
+      };
+
+      if (wasBusy) {
+        setTimeout(doSpeak, 60);
+      } else {
+        doSpeak();
       }
-
-      utterance.onstart = () => setSpeakingIdx(msgIdx);
-      utterance.onend = () => setSpeakingIdx(null);
-      utterance.onerror = () => setSpeakingIdx(null);
-
-      window.speechSynthesis.speak(utterance);
     } catch (e) {
       console.warn('SpeechSynthesis unavailable:', e);
       setSpeakingIdx(null);
@@ -165,19 +196,17 @@ export default function AdminVoiceChatbot({
       });
 
       const replyText = res.reply || (lang === 'ta' ? 'GIS வடிகட்டிகள் புதுப்பிக்கப்பட்டன.' : 'GIS filters updated.');
-      setMessages((prev) => {
-        const next = [
-          ...prev,
-          {
-            role: 'assistant',
-            text: replyText,
-            meta: res.parser === 'groq-llm' ? 'Groq LLM' : 'GIS NLU',
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          }
-        ];
-        speakText(replyText, next.length - 1);
-        return next;
-      });
+      const nextIdx = messages.length + 1;
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: replyText,
+          meta: res.parser === 'groq-llm' ? 'Groq LLM' : 'GIS NLU',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+      speakText(replyText, nextIdx);
     } catch (err) {
       console.error('GIS chat error:', err);
       const errText = lang === 'ta'
