@@ -16,6 +16,100 @@ VALID_FILTER_KEYS = {
 }
 
 
+TN_DISTRICT_TAMIL_MAP = {
+    "அரியலூர்": "Ariyalur",
+    "செங்கல்பட்டு": "Chengalpattu",
+    "சென்னை": "Chennai",
+    "கோயம்புத்தூர்": "Coimbatore",
+    "கோவை": "Coimbatore",
+    "கடலூர்": "Cuddalore",
+    "தர்மபுரி": "Dharmapuri",
+    "திண்டுக்கல்": "Dindigul",
+    "ஈரோடு": "Erode",
+    "கள்ளக்குறிச்சி": "Kallakurichi",
+    "காஞ்சிபுரம்": "Kancheepuram",
+    "கன்னியாகுமரி": "Kanniyakumari",
+    "கரூர்": "Karur",
+    "கிருஷ்ணகிரி": "Krishnagiri",
+    "மதுரை": "Madurai",
+    "மயிலாடுதுறை": "Mayiladuthurai",
+    "நாகப்பட்டினம்": "Nagapattinam",
+    "நாமக்கல்": "Namakkal",
+    "நீலகிரி": "Nilgiris",
+    "பெரம்பலூர்": "Perambalur",
+    "புதுக்கோட்டை": "Pudukkottai",
+    "ராமநாதபுரம்": "Ramanathapuram",
+    "ராணிப்பேட்டை": "Ranipet",
+    "சேலம்": "Salem",
+    "சிவகங்கை": "Sivaganga",
+    "தென்காசி": "Tenkasi",
+    "தஞ்சாவூர்": "Thanjavur",
+    "தஞ்சை": "Thanjavur",
+    "தேனி": "Theni",
+    "தூத்துக்குடி": "Thoothukudi",
+    "திருச்சி": "Tiruchirappalli",
+    "திருச்சிராப்பள்ளி": "Tiruchirappalli",
+    "திருநெல்வேலி": "Tirunelveli",
+    "நெல்லை": "Tirunelveli",
+    "திருப்பத்தூர்": "Tirupathur",
+    "திருப்பூர்": "Tiruppur",
+    "திருவள்ளூர்": "Tiruvallur",
+    "திருவண்ணாமலை": "Tiruvannamalai",
+    "திருவாரூர்": "Tiruvarur",
+    "வேலூர்": "Vellore",
+    "விழுப்புரம்": "Viluppuram",
+    "விருதுநகர்": "Virudhunagar",
+}
+
+CROP_ALIASES = {
+    "paddy": "Rice (Paddy)",
+    "rice": "Rice (Paddy)",
+    "நெல்": "Rice (Paddy)",
+    "நெல்லு": "Rice (Paddy)",
+    "சம்பா": "Rice (Paddy)",
+    "குறுவை": "Rice (Paddy)",
+    "coconut": "Coconut",
+    "தென்னை": "Coconut",
+    "தேங்காய்": "Coconut",
+    "maize": "Maize",
+    "corn": "Maize",
+    "மக்காச்சோளம்": "Maize",
+    "banana": "Banana",
+    "வாழை": "Banana",
+    "groundnut": "Groundnut",
+    "peanut": "Groundnut",
+    "நிலக்கடலை": "Groundnut",
+    "வேர்க்கடலை": "Groundnut",
+    "cotton": "Diploid Cotton (Paruththi)",
+    "பருத்தி": "Diploid Cotton (Paruththi)",
+    "sugarcane": "Sugarcane",
+    "கரும்பு": "Sugarcane",
+    "sorghum": "Sorghum",
+    "சோளம்": "Sorghum",
+    "mango": "Mango",
+    "மா": "Mango",
+    "மாம்பழம்": "Mango",
+    "cassava": "Cassava",
+    "மரவள்ளி": "Cassava",
+    "marigold": "Marigold",
+    "சாமந்தி": "Marigold",
+}
+
+CROP_TAMIL_NAMES = {
+    "Rice (Paddy)": "நெல்",
+    "Coconut": "தென்னை",
+    "Maize": "மக்காச்சோளம்",
+    "Banana": "வாழை",
+    "Groundnut": "நிலக்கடலை",
+    "Diploid Cotton (Paruththi)": "பருத்தி",
+    "Sugarcane": "கரும்பு",
+    "Sorghum": "சோளம்",
+    "Mango": "மாம்பழம்",
+    "Cassava": "மரவள்ளி",
+    "Marigold": "சாமந்தி",
+}
+
+
 class GISCommandIntent(BaseModel):
     action: Literal["apply_filters", "reset_filters", "zoom_village", "summarize", "toggle_heatmap"] = "apply_filters"
     filters: Dict[str, str] = Field(default_factory=dict)
@@ -171,12 +265,12 @@ class GISVoiceAgent:
                         filters["village"] = v
                         break
 
-        # Match districts (English + Tamil)
-        if "தென்காசி" in command:
-            filters["district"] = "Tenkasi"
-        elif "தூத்துக்குடி" in command:
-            filters["district"] = "Thoothukudi"
-        else:
+        # Match districts (English + all 38 Tamil names)
+        for ta_d, en_d in TN_DISTRICT_TAMIL_MAP.items():
+            if ta_d in command:
+                filters["district"] = en_d
+                break
+        if "district" not in filters:
             for d in options.get("districts", []):
                 if d.lower() in q:
                     filters["district"] = d
@@ -191,35 +285,8 @@ class GISVoiceAgent:
         if srv_match:
             filters["search"] = srv_match.group(1)
 
-        # Match crops (English + Tamil)
-        crop_aliases = {
-            "paddy": "Rice (Paddy)",
-            "rice": "Rice (Paddy)",
-            "நெல்": "Rice (Paddy)",
-            "coconut": "Coconut",
-            "தென்னை": "Coconut",
-            "maize": "Maize",
-            "corn": "Maize",
-            "மக்காச்சோளம்": "Maize",
-            "banana": "Banana",
-            "வாழை": "Banana",
-            "groundnut": "Groundnut",
-            "peanut": "Groundnut",
-            "நிலக்கடலை": "Groundnut",
-            "cotton": "Diploid Cotton (Paruththi)",
-            "பருத்தி": "Diploid Cotton (Paruththi)",
-            "sugarcane": "Sugarcane",
-            "கரும்பு": "Sugarcane",
-            "sorghum": "Sorghum",
-            "சோளம்": "Sorghum",
-            "mango": "Mango",
-            "மா": "Mango",
-            "cassava": "Cassava",
-            "மரவள்ளி": "Cassava",
-            "marigold": "Marigold",
-            "சாமந்தி": "Marigold"
-        }
-        for alias, canonical in crop_aliases.items():
+        # Match crops (English + Tamil for all crops)
+        for alias, canonical in CROP_ALIASES.items():
             if alias in q or alias in command:
                 filters["crop"] = canonical
                 break
@@ -323,8 +390,11 @@ class GISVoiceAgent:
         # 0. Check if this is a 38-district external/hybrid agricultural intelligence query
         q_low = command.lower()
         mentioned_districts = []
+        for ta_d, en_d in TN_DISTRICT_TAMIL_MAP.items():
+            if ta_d in command and en_d not in mentioned_districts:
+                mentioned_districts.append(en_d)
         for d in TN_38_DISTRICTS:
-            if d["district"].lower() in q_low:
+            if d["district"].lower() in q_low and d["district"] not in mentioned_districts:
                 mentioned_districts.append(d["district"])
         for alias in ["trichy", "tuticorin", "kanyakumari", "villupuram", "sivagangai", "thiruvarur", "kovai", "nellai"]:
             if alias in q_low:
@@ -333,21 +403,21 @@ class GISVoiceAgent:
                     mentioned_districts.append(resolved["district"])
 
         category_triggers = {
-            "weather": ["weather", "rain", "rainfall", "forecast", "temperature", "humidity", "imd", "வானிலை", "மழை"],
-            "market_prices": ["price", "market", "mandi", "agmarknet", "compare", "rate", "விலை", "சந்தை"],
-            "soil": ["soil", "ph", "npk", "nitrogen", "organic carbon", "மண்"],
-            "crop_statistics": ["statistics", "stats", "production", "cultivation area", "agricultural information", "overview", "புள்ளிவிவரம்"],
-            "gis_layers": ["gis", "layer", "bhuvan", "tngis", "boundary", "watershed", "வரைபட"],
-            "crop_management": ["management", "recommendation", "fertilizer", "icar", "tnau", "பரிந்துரை"],
-            "disease_reports": ["disease report", "outbreak", "disease in"]
+            "weather": ["weather", "rain", "rainfall", "forecast", "temperature", "humidity", "imd", "வானிலை", "மழை", "வெப்பநிலை"],
+            "market_prices": ["price", "market", "mandi", "agmarknet", "compare", "rate", "விலை", "சந்தை", "ஒப்பிடு"],
+            "soil": ["soil", "ph", "npk", "nitrogen", "organic carbon", "மண்", "மண்வளம்"],
+            "crop_statistics": ["statistics", "stats", "production", "cultivation area", "புள்ளிவிவரம்", "உற்பத்தி"],
+            "gis_layers": ["gis", "layer", "bhuvan", "tngis", "boundary", "watershed", "வரைபட", "அடுக்கு"],
+            "crop_management": ["management", "recommendation", "fertilizer", "icar", "tnau", "பரிந்துரை", "உரம்", "மேலாண்மை"],
+            "disease_reports": ["disease report", "outbreak", "disease in", "நோய் அறிக்கை"]
         }
 
         detected_cats = []
         for cat, kws in category_triggers.items():
-            if any(kw in q_low for kw in kws):
+            if any(kw in q_low or kw in command for kw in kws):
                 detected_cats.append(cat)
 
-        is_compare = len(mentioned_districts) >= 2 and ("compare" in q_low or "between" in q_low or "vs" in q_low)
+        is_compare = len(mentioned_districts) >= 2 and ("compare" in q_low or "between" in q_low or "vs" in q_low or "ஒப்பிடு" in command)
         is_non_internal_district = any(
             d.lower() not in {"tenkasi", "thoothukudi"} for d in mentioned_districts
         )
@@ -364,14 +434,10 @@ class GISVoiceAgent:
             compare_list = mentioned_districts[1:] if len(mentioned_districts) > 1 else None
             cats_to_query = detected_cats or ["crop_statistics", "weather", "soil", "market_prices", "gis_layers"]
 
-            # Extract optional crop name
+            # Extract optional crop name (English + Tamil)
             crop_for_query = None
-            for alias, canonical in [
-                ("paddy", "Rice (Paddy)"), ("rice", "Rice (Paddy)"), ("coconut", "Coconut"),
-                ("maize", "Maize"), ("banana", "Banana"), ("groundnut", "Groundnut"),
-                ("cotton", "Diploid Cotton (Paruththi)"), ("sugarcane", "Sugarcane"), ("sorghum", "Sorghum")
-            ]:
-                if alias in q_low:
+            for alias, canonical in CROP_ALIASES.items():
+                if alias in q_low or alias in command:
                     crop_for_query = canonical
                     break
 
@@ -383,45 +449,92 @@ class GISVoiceAgent:
             )
             if intel.get("status") == "success":
                 d_info = intel["district_info"]
-                lines = [f"{d_info['district']} – Agricultural Overview ({d_info['agro_zone']}):"]
-                for cat_key, rec in intel["categories"].items():
-                    src = rec.get("source", "Unknown")
-                    fresh = rec.get("freshness", "unavailable")
-                    period = rec.get("data_period") or "N/A"
-                    d_payload = rec.get("data", {})
-                    if fresh == "unavailable":
-                        lines.append(f"• {cat_key}: Unavailable — {rec.get('error_reason') or d_payload.get('message')} [Source: {src}]")
-                    elif cat_key == "weather":
-                        lines.append(
-                            f"• weather: {d_payload.get('temperature_c')}°C, {d_payload.get('condition')}, "
-                            f"Humidity {d_payload.get('humidity_pct')}%, Rain {d_payload.get('precipitation_mm')}mm "
-                            f"[Source: {src}, {fresh}, {period}]"
-                        )
-                    elif cat_key == "market_prices":
-                        if "markets" in d_payload:
-                            m0 = d_payload["markets"][0]
-                            lines.append(f"• market_prices: {m0.get('commodity')} @ {m0.get('market')} modal ₹{m0.get('modal_price')} [Source: {src}, {period}]")
+                if is_tamil:
+                    cat_ta = {
+                        "weather": "வானிலை",
+                        "market_prices": "சந்தை விலை",
+                        "crop_statistics": "பயிர் புள்ளிவிவரம்",
+                        "soil": "மண்வளம்",
+                        "gis_layers": "GIS வரைபட அடுக்குகள்",
+                        "crop_management": "பயிர் மேலாண்மை",
+                        "disease_reports": "நோய் அறிக்கை"
+                    }
+                    lines = [f"{d_info['district']} மாவட்டம் – வேளாண் தகவல் ({d_info['agro_zone']}):"]
+                    for cat_key, rec in intel["categories"].items():
+                        label = cat_ta.get(cat_key, cat_key)
+                        src = rec.get("source", "")
+                        fresh = rec.get("freshness", "unavailable")
+                        d_payload = rec.get("data", {})
+                        if fresh == "unavailable":
+                            lines.append(f"• {label}: தற்போது கிடைக்கவில்லை ({src}).")
+                        elif cat_key == "weather":
+                            lines.append(
+                                f"• {label}: வெப்பநிலை {d_payload.get('temperature_c')}°C, ஈரப்பதம் {d_payload.get('humidity_pct')}%, "
+                                f"மழை {d_payload.get('precipitation_mm')} mm ({d_payload.get('condition')}). ஆதாரம்: {src}."
+                            )
+                        elif cat_key == "market_prices":
+                            if "markets" in d_payload:
+                                m0 = d_payload["markets"][0]
+                                lines.append(f"• {label}: {m0.get('commodity')} ({m0.get('market')}) விலை ₹{m0.get('modal_price')}. ஆதாரம்: {src}.")
+                            else:
+                                c_ta = CROP_TAMIL_NAMES.get(d_payload.get("commodity", ""), d_payload.get("commodity", ""))
+                                lines.append(f"• {label}: {c_ta} சராசரி விலை {d_payload.get('modal_price')} ({d_payload.get('reference_market')}).")
+                        elif cat_key == "crop_statistics":
+                            lines.append(
+                                f"• {label}: {d_payload.get('total_crop_records', d_payload.get('records_count', 0))} பதிவுகள் உள்ளன. ஆதாரம்: {src}."
+                            )
+                        elif cat_key == "soil":
+                            lines.append(
+                                f"• {label}: {d_payload.get('soil_type')}, கார-அமில நிலை (pH) {d_payload.get('ph')}. ஆதாரம்: {src}."
+                            )
+                        elif cat_key == "gis_layers":
+                            avail_layers = [l["name"] for l in d_payload.get("layers", []) if l.get("available")]
+                            lines.append(f"• {label}: {len(avail_layers)} வரைபட அடுக்குகள் கிடைக்கின்றன.")
+                        elif cat_key == "crop_management":
+                            c_ta = CROP_TAMIL_NAMES.get(d_payload.get("crop", ""), d_payload.get("crop", ""))
+                            lines.append(f"• {label} ({c_ta}): TNAU மற்றும் ICAR பரிந்துரைகள் கிடைக்கின்றன.")
                         else:
-                            lines.append(f"• market_prices: {d_payload.get('commodity')} modal {d_payload.get('modal_price')} ({d_payload.get('reference_market')}) [Source: {src}, {fresh}]")
-                    elif cat_key == "crop_statistics":
-                        lines.append(
-                            f"• crop_statistics: {d_payload.get('total_crop_records', d_payload.get('records_count', 0))} records "
-                            f"[Source: {src}, {fresh}, {period}]"
-                        )
-                    elif cat_key == "soil":
-                        lines.append(
-                            f"• soil: {d_payload.get('soil_type')}, pH {d_payload.get('ph')} ({d_payload.get('ph_status')}) "
-                            f"[Source: {src}, {fresh}]"
-                        )
-                    elif cat_key == "gis_layers":
-                        avail_layers = [l["name"] for l in d_payload.get("layers", []) if l.get("available")]
-                        lines.append(f"• gis_layers: {', '.join(avail_layers)} [Source: {src}, {fresh}]")
-                    elif cat_key == "crop_management":
-                        g_list = d_payload.get("guidelines", [])
-                        g_titles = "; ".join(g.get("title", "") for g in g_list)
-                        lines.append(f"• crop_management ({d_payload.get('crop')}): {g_titles} [Source: {src}, {period}]")
-                    else:
-                        lines.append(f"• {cat_key}: {d_payload} [Source: {src}, {fresh}]")
+                            lines.append(f"• {label}: தகவல் கிடைத்தது ({src}).")
+                else:
+                    lines = [f"{d_info['district']} – Agricultural Overview ({d_info['agro_zone']}):"]
+                    for cat_key, rec in intel["categories"].items():
+                        src = rec.get("source", "Unknown")
+                        fresh = rec.get("freshness", "unavailable")
+                        period = rec.get("data_period") or "N/A"
+                        d_payload = rec.get("data", {})
+                        if fresh == "unavailable":
+                            lines.append(f"• {cat_key}: Unavailable — {rec.get('error_reason') or d_payload.get('message')} [Source: {src}]")
+                        elif cat_key == "weather":
+                            lines.append(
+                                f"• weather: {d_payload.get('temperature_c')}°C, {d_payload.get('condition')}, "
+                                f"Humidity {d_payload.get('humidity_pct')}%, Rain {d_payload.get('precipitation_mm')}mm "
+                                f"[Source: {src}, {fresh}, {period}]"
+                            )
+                        elif cat_key == "market_prices":
+                            if "markets" in d_payload:
+                                m0 = d_payload["markets"][0]
+                                lines.append(f"• market_prices: {m0.get('commodity')} @ {m0.get('market')} modal ₹{m0.get('modal_price')} [Source: {src}, {period}]")
+                            else:
+                                lines.append(f"• market_prices: {d_payload.get('commodity')} modal {d_payload.get('modal_price')} ({d_payload.get('reference_market')}) [Source: {src}, {fresh}]")
+                        elif cat_key == "crop_statistics":
+                            lines.append(
+                                f"• crop_statistics: {d_payload.get('total_crop_records', d_payload.get('records_count', 0))} records "
+                                f"[Source: {src}, {fresh}, {period}]"
+                            )
+                        elif cat_key == "soil":
+                            lines.append(
+                                f"• soil: {d_payload.get('soil_type')}, pH {d_payload.get('ph')} ({d_payload.get('ph_status')}) "
+                                f"[Source: {src}, {fresh}]"
+                            )
+                        elif cat_key == "gis_layers":
+                            avail_layers = [l["name"] for l in d_payload.get("layers", []) if l.get("available")]
+                            lines.append(f"• gis_layers: {', '.join(avail_layers)} [Source: {src}, {fresh}]")
+                        elif cat_key == "crop_management":
+                            g_list = d_payload.get("guidelines", [])
+                            g_titles = "; ".join(g.get("title", "") for g in g_list)
+                            lines.append(f"• crop_management ({d_payload.get('crop')}): {g_titles} [Source: {src}, {period}]")
+                        else:
+                            lines.append(f"• {cat_key}: {d_payload} [Source: {src}, {fresh}]")
 
                 for comp_name, comp_cats in intel.get("comparisons", {}).items():
                     for c_key, c_rec in comp_cats.items():

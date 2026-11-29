@@ -18,12 +18,14 @@ const SUGGESTED_COMMANDS_EN = [
 
 const SUGGESTED_COMMANDS_TA = [
   'நெல் பயிரிடும் கிராமங்களைக் காட்டு',
-  'நோய் பாதித்த நிலங்களைக் காட்டு',
-  'அதிக ஆபத்துள்ள பகுதிகளைக் காட்டு',
-  'சரிபார்க்கப்படாத புகைப்படங்களைக் காட்டு',
+  'தென்னை நிலங்களைக் காட்டு',
+  'வாழை நிலங்களைக் காட்டு',
+  'நிலக்கடலை நிலங்களைக் காட்டு',
+  'பருத்தி நிலங்களைக் காட்டு',
+  'கரும்பு நிலங்களைக் காட்டு',
+  'கோயம்புத்தூர் வேளாண் தகவல்',
+  'தஞ்சாவூர் மழை வானிலை',
   'சிவகிரியில் நோய் பாதித்த நிலங்களைக் காட்டு',
-  'தென்னை நிலங்களை மட்டும் காட்டு',
-  'வெப்ப வரைபடம் காட்டு',
   'வடிகட்டிகளை மீட்டமை'
 ];
 
@@ -93,14 +95,29 @@ export default function AdminVoiceChatbot({
     setSpeakingIdx(null);
   }, []);
 
+  const sanitizeForSpeech = (rawText, isTa) => {
+    if (!rawText) return '';
+    return rawText
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/[•\[\]#*`_]/g, ' ')
+      .replace(/°C/g, isTa ? ' டிகிரி செல்சியஸ் ' : ' degrees Celsius ')
+      .replace(/%/g, isTa ? ' சதவீதம் ' : ' percent ')
+      .replace(/\bmm\b/gi, isTa ? ' மில்லிமீட்டர் ' : ' millimeters ')
+      .replace(/₹\s*(\d+)/g, isTa ? '$1 ரூபாய் ' : '$1 rupees ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
   const speakText = useCallback((text, msgIdx = null, force = false) => {
     if ((!ttsEnabled && !force) || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (!text) return;
     try {
       window.speechSynthesis.cancel();
       const hasTamil = /[\u0B80-\u0BFF]/.test(text);
+      const cleanSpeech = sanitizeForSpeech(text, hasTamil);
+      if (!cleanSpeech) return;
       const targetLang = hasTamil ? 'ta-IN' : 'en-IN';
-      const utterance = new SpeechSynthesisUtterance(text);
+      const utterance = new SpeechSynthesisUtterance(cleanSpeech);
       utterance.lang = targetLang;
       utterance.rate = hasTamil ? 0.92 : 0.98;
       utterance.pitch = 1.0;
