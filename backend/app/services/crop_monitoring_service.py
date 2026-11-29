@@ -161,11 +161,14 @@ class CropMonitoringService:
 
         print("[INFO] Initializing Crop Monitoring GIS dataset...")
         self.crop_records: List[Dict[str, Any]] = []
-        self.crop_records_by_id: Dict[str, Dict[str, Any]] = []
+        self.crop_records_by_id: Dict[str, Dict[str, Any]] = {}
+        self.spatial_grid: Dict[tuple, List[Dict[str, Any]]] = defaultdict(list)
+        self.by_village_code: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+        self.by_district: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        self.by_survey: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         self.audit_log: List[Dict[str, Any]] = []
         self.cadastral_geojson_features: List[Dict[str, Any]] = []
         self.fmb_geojson_features: List[Dict[str, Any]] = []
-        self.crop_records_by_id: Dict[str, Dict[str, Any]] = {}
 
         # 1. Load Cadastral GeoJSON
         if settings.CADASTRAL_MAP_PATH.exists():
@@ -329,6 +332,16 @@ class CropMonitoringService:
                     }
                     records.append(rec)
                     self.crop_records_by_id[rec_id] = rec
+                    # Spatial grid index (~2.2km cells) for fast viewport queries
+                    cell_key = (round(rec["latitude"] / 0.02), round(rec["longitude"] / 0.02))
+                    self.spatial_grid[cell_key].append(rec)
+                    # Secondary indexes (mirrors DynamoDB GSIs)
+                    if v_lg is not None:
+                        self.by_village_code[v_lg].append(rec)
+                    if geo_info.get("district"):
+                        self.by_district[geo_info["district"].lower()].append(rec)
+                    if s_no:
+                        self.by_survey[s_no.lower()].append(rec)
 
                 self.crop_records = records
                 print(f"[OK] CropMonitoringService initialized with {len(self.crop_records)} registered cultivation records.")
@@ -363,10 +376,20 @@ class CropMonitoringService:
         disease_statuses = ["All", "Disease Detected", "Pest Detected", "No Disease Detected", "Diagnosis Pending"]
         priority_levels = ["All", "HIGH", "MEDIUM", "LOW"]
 
+        village_codes = sorted([
+            {
+                "code": str(vc),
+                "village": VILLAGE_CODE_MAP.get(vc, {}).get("village", f"Village {vc}"),
+                "district": VILLAGE_CODE_MAP.get(vc, {}).get("district", "")
+            }
+            for vc in self.by_village_code.keys()
+        ], key=lambda x: x["village"])
+
         return {
             "districts": districts,
             "taluks_by_district": {k: sorted(list(v)) for k, v in taluks_by_district.items()},
             "villages_by_taluk": {k: sorted(list(v)) for k, v in villages_by_taluk.items()},
+            "village_codes": village_codes,
             "crops": crops,
             "seasons": seasons,
             "stages": stages,
@@ -388,6 +411,7 @@ class CropMonitoringService:
         district: Optional[str] = None,
         taluk: Optional[str] = None,
         village: Optional[str] = None,
+        village_code: Optional[str] = None,
         crop: Optional[str] = None,
         season: Optional[str] = None,
         stage: Optional[str] = None,
@@ -395,10 +419,35 @@ class CropMonitoringService:
         verification: Optional[str] = None,
         disease: Optional[str] = None,
         priority: Optional[str] = None,
-        search: Optional[str] = None
+        search: Optional[str] = None,
+        min_lat: Optional[float] = None,
+        max_lat: Optional[float] = None,
+        min_lng: Optional[float] = None,
+        max_lng: Optional[float] = None
     ) -> List[Dict[str, Any]]:
         self.initialize()
-        results = self.crop_records
+
+        # Use spatial grid index when viewport bounding box is provided
+        if None not in (min_lat, max_lat, min_lng, max_lng):
+            lat_min_cell = round(min_lat / 0.02) - 1
+            lat_max_cell = round(max_lat / 0.02) + 1
+            lng_min_cell = round(min_lng / 0.02) - 1
+            lng_max_cell = round(max_lng / 0.02) + 1
+            results = []
+            for cx in range(lat_min_cell, lat_max_cell + 1):
+                for cy in range(lng_min_cell, lng_max_cell + 1):
+                    for r in self.spatial_grid.get((cx, cy), ()):
+                        if min_lat <= r["latitude"] <= max_lat and min_lng <= r["longitude"] <= max_lng:
+                            results.append(r)
+        elif village_code and village_code != "ALL":
+            try:
+                results = list(self.by_village_code.get(int(village_code), []))
+            except ValueError:
+                results = []
+        elif district and district != "ALL":
+            results = list(self.by_district.get(district.lower(), []))
+        else:
+            results = self.crop_records
 
         if district and district != "ALL":
             results = [r for r in results if r["district"].lower() == district.lower()]
@@ -406,6 +455,8 @@ class CropMonitoringService:
             results = [r for r in results if r["taluk"].lower() == taluk.lower()]
         if village and village != "ALL":
             results = [r for r in results if r["village_name"].lower() == village.lower()]
+        if village_code and village_code != "ALL":
+            results = [r for r in results if str(r.get("village_code", "")) == str(village_code)]
         if crop and crop != "ALL":
             results = [r for r in results if r["crop_name"].lower() == crop.lower()]
         if season and season != "ALL":
@@ -438,25 +489,29 @@ class CropMonitoringService:
         district: Optional[str] = None,
         taluk: Optional[str] = None,
         village: Optional[str] = None,
+        village_code: Optional[str] = None,
         crop: Optional[str] = None,
         season: Optional[str] = None,
         stage: Optional[str] = None,
         health: Optional[str] = None,
         verification: Optional[str] = None,
         disease: Optional[str] = None,
-        priority: Optional[str] = None
+        priority: Optional[str] = None,
+        search: Optional[str] = None
     ) -> Dict[str, Any]:
         records = self.filter_records(
             district=district,
             taluk=taluk,
             village=village,
+            village_code=village_code,
             crop=crop,
             season=season,
             stage=stage,
             health=health,
             verification=verification,
             disease=disease,
-            priority=priority
+            priority=priority,
+            search=search
         )
 
         total_records = len(records)
@@ -522,6 +577,36 @@ class CropMonitoringService:
             dis = r["disease_status"]
             disease_distribution[dis] = disease_distribution.get(dis, 0) + 1
 
+        # Village-wise crop health comparison (Top 8 villages by record volume)
+        village_health_map: Dict[str, Dict[str, Any]] = {}
+        for r in records:
+            v = r["village_name"]
+            if v not in village_health_map:
+                village_health_map[v] = {
+                    "village": v,
+                    "Healthy": 0,
+                    "Moderate": 0,
+                    "Critical": 0,
+                    "Disease": 0,
+                    "total": 0
+                }
+            vh = village_health_map[v]
+            vh["total"] += 1
+            if r["health_status"] == "Healthy":
+                vh["Healthy"] += 1
+            elif r["health_status"] == "Moderate":
+                vh["Moderate"] += 1
+            elif r["health_status"] == "Critical":
+                vh["Critical"] += 1
+            if r["disease_status"] in ["Disease Detected", "Pest Detected"]:
+                vh["Disease"] += 1
+
+        village_health_comparison = sorted(
+            village_health_map.values(),
+            key=lambda x: x["total"],
+            reverse=True
+        )[:8]
+
         return {
             "summary": {
                 "total_crop_records": total_records,
@@ -575,7 +660,16 @@ class CropMonitoringService:
                 "stage_distribution": [
                     {"stage": k, "count": v}
                     for k, v in stage_distribution.items()
-                ]
+                ],
+                "disease_distribution": [
+                    {
+                        "disease": k,
+                        "count": v,
+                        "color": "#16a34a" if k == "No Disease Detected" else ("#991b1b" if "Detected" in k else "#f59e0b")
+                    }
+                    for k, v in sorted(disease_distribution.items(), key=lambda x: x[1], reverse=True)
+                ],
+                "village_health_comparison": village_health_comparison
             }
         }
 
@@ -584,6 +678,7 @@ class CropMonitoringService:
         district: Optional[str] = None,
         taluk: Optional[str] = None,
         village: Optional[str] = None,
+        village_code: Optional[str] = None,
         crop: Optional[str] = None,
         season: Optional[str] = None,
         stage: Optional[str] = None,
@@ -592,12 +687,17 @@ class CropMonitoringService:
         disease: Optional[str] = None,
         priority: Optional[str] = None,
         search: Optional[str] = None,
+        min_lat: Optional[float] = None,
+        max_lat: Optional[float] = None,
+        min_lng: Optional[float] = None,
+        max_lng: Optional[float] = None,
         limit: int = 1500
     ) -> Dict[str, Any]:
         records = self.filter_records(
             district=district,
             taluk=taluk,
             village=village,
+            village_code=village_code,
             crop=crop,
             season=season,
             stage=stage,
@@ -605,7 +705,11 @@ class CropMonitoringService:
             verification=verification,
             disease=disease,
             priority=priority,
-            search=search
+            search=search,
+            min_lat=min_lat,
+            max_lat=max_lat,
+            min_lng=min_lng,
+            max_lng=max_lng
         )
 
         # Sample records up to limit with stratified crop coverage so that
@@ -654,6 +758,7 @@ class CropMonitoringService:
                 "survey_number": r["survey_number"],
                 "sub_division": r["sub_division"],
                 "village": r["village_name"],
+                "village_code": r.get("village_code"),
                 "taluk": r["taluk"],
                 "district": r["district"],
                 "lat": r["latitude"],
@@ -710,6 +815,7 @@ class CropMonitoringService:
         district: Optional[str] = None,
         taluk: Optional[str] = None,
         village: Optional[str] = None,
+        village_code: Optional[str] = None,
         crop: Optional[str] = None,
         season: Optional[str] = None,
         stage: Optional[str] = None,
@@ -724,6 +830,7 @@ class CropMonitoringService:
             district=district,
             taluk=taluk,
             village=village,
+            village_code=village_code,
             crop=crop,
             season=season,
             stage=stage,

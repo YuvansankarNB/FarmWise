@@ -11,6 +11,7 @@ import AdminStatsOverview from './AdminStatsOverview';
 import AdminRecordTable from './AdminRecordTable';
 import AdminRecordDetailModal from './AdminRecordDetailModal';
 import AdminRecommendationInsights from './AdminRecommendationInsights';
+import AdminVoiceChatbot from './AdminVoiceChatbot';
 
 export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   // State for Filters
@@ -19,6 +20,7 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
     district: 'ALL',
     taluk: 'ALL',
     village: 'ALL',
+    village_code: 'ALL',
     crop: 'ALL',
     season: 'ALL',
     stage: 'ALL',
@@ -28,6 +30,7 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
     priority: 'ALL'
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [showHeatmap, setShowHeatmap] = useState(false);
 
   // Map & Data states
   const [markersData, setMarkersData] = useState({ markers: [], center: [9.2463, 77.3798] });
@@ -119,6 +122,7 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
       district: 'ALL',
       taluk: 'ALL',
       village: 'ALL',
+      village_code: 'ALL',
       crop: 'ALL',
       season: 'ALL',
       stage: 'ALL',
@@ -129,6 +133,41 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
     });
     setSearchQuery('');
     setCurrentPage(1);
+  };
+
+  const handleViewportChange = async (bbox) => {
+    try {
+      const res = await api.getCropMonitoringMarkers(
+        { ...selectedFilters, search: searchQuery, ...bbox },
+        1500
+      );
+      if (res && res.markers) {
+        setMarkersData((prev) => ({
+          ...prev,
+          markers: res.markers,
+          total_matches: res.total_matches
+        }));
+      }
+    } catch (err) {
+      console.warn("Viewport marker refresh error:", err);
+    }
+  };
+
+  const handleApplyGisCommand = ({ filters, heatmapEnabled, mapCenter }) => {
+    if (filters) {
+      const { search, ...rest } = filters;
+      setSelectedFilters((prev) => ({ ...prev, ...rest }));
+      if (typeof search === 'string') {
+        setSearchQuery(search);
+      }
+      setCurrentPage(1);
+    }
+    if (typeof heatmapEnabled === 'boolean') {
+      setShowHeatmap(heatmapEnabled);
+    }
+    if (mapCenter && mapCenter[0] && mapCenter[1]) {
+      setMarkersData((prev) => ({ ...prev, center: mapCenter }));
+    }
   };
 
   const handleViewRecordDetail = async (recordId) => {
@@ -291,8 +330,11 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
             selectedRecord={selectedRecord}
             onSelectRecord={(m) => setSelectedRecord(m)}
             onViewRecordDetail={handleViewRecordDetail}
+            onViewportChange={handleViewportChange}
             cadastralGeojson={cadastralGeojson}
             showCadastral={true}
+            showHeatmap={showHeatmap}
+            onToggleHeatmap={() => setShowHeatmap((prev) => !prev)}
             mapLayer={mapLayer}
             onToggleMapLayer={() => setMapLayer((prev) => (prev === 'satellite' ? 'street' : 'satellite'))}
           />
@@ -351,6 +393,12 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
           onRecordUpdated={handleRecordUpdated}
         />
       )}
+
+      {/* Floating Voice-Enabled GIS AI Assistant */}
+      <AdminVoiceChatbot
+        selectedFilters={{ ...selectedFilters, search: searchQuery }}
+        onApplyGisCommand={handleApplyGisCommand}
+      />
     </div>
   );
 }

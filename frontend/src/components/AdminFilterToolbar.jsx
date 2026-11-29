@@ -14,6 +14,7 @@ export default function AdminFilterToolbar({
     districts = [],
     taluks_by_district = {},
     villages_by_taluk = {},
+    village_codes = [],
     crops = [],
     seasons = [],
     stages = [],
@@ -39,7 +40,8 @@ export default function AdminFilterToolbar({
     onFilterChange({
       district: dist,
       taluk: 'ALL',
-      village: 'ALL'
+      village: 'ALL',
+      village_code: 'ALL'
     });
   };
 
@@ -47,7 +49,8 @@ export default function AdminFilterToolbar({
     const taluk = e.target.value;
     onFilterChange({
       taluk: taluk,
-      village: 'ALL'
+      village: 'ALL',
+      village_code: 'ALL'
     });
   };
 
@@ -140,6 +143,25 @@ export default function AdminFilterToolbar({
             <option value="ALL">All Villages</option>
             {availableVillages.map((v) => (
               <option key={v} value={v}>{v}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* 3b. Village LGD Code */}
+        <div>
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+            LGD Code
+          </label>
+          <select
+            value={selectedFilters.village_code || 'ALL'}
+            onChange={(e) => onFilterChange({ village_code: e.target.value })}
+            className="w-full py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+          >
+            <option value="ALL">All LGD Codes</option>
+            {village_codes.map((vc) => (
+              <option key={vc.code} value={vc.code}>
+                {vc.code} ({vc.village})
+              </option>
             ))}
           </select>
         </div>

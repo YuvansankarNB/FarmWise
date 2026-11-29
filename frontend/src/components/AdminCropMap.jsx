@@ -1,8 +1,8 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polygon, GeoJSON, useMap } from 'react-leaflet';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, Circle, GeoJSON, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import { Layers, ZoomIn, ZoomOut, RotateCcw, Eye, ShieldCheck, AlertCircle, Sparkles } from 'lucide-react';
+import { Layers, ZoomIn, ZoomOut, RotateCcw, Eye, Flame } from 'lucide-react';
 
 // Create custom crop symbol icon with emoji, status color badge, and shadow
 // Green: Healthy, Yellow: Moderate, Red: Critical, Orange: Not Verified, Dark red: Disease Detected
@@ -35,6 +35,54 @@ function createCropMarkerIcon(emoji, statusColor, isSelected) {
     iconAnchor: [17, 34],
     popupAnchor: [0, -32]
   });
+}
+
+function createClusterIcon(count, hasHighRisk) {
+  const bg = hasHighRisk ? '#dc2626' : '#059669';
+  const size = count >= 100 ? 44 : count >= 20 ? 38 : 32;
+  return new L.DivIcon({
+    className: 'custom-cluster-marker',
+    html: `<div style="
+      background: ${bg};
+      color: white;
+      width: ${size}px;
+      height: ${size}px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 12px;
+      border: 3px solid rgba(255,255,255,0.92);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    ">${count}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2]
+  });
+}
+
+function MapViewportTracker({ onViewportChange, onZoomChange }) {
+  const timerRef = useRef(null);
+  const map = useMapEvents({
+    moveend: () => {
+      const z = map.getZoom();
+      onZoomChange(z);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        const b = map.getBounds();
+        onViewportChange({
+          min_lat: Number(b.getSouth().toFixed(5)),
+          max_lat: Number(b.getNorth().toFixed(5)),
+          min_lng: Number(b.getWest().toFixed(5)),
+          max_lng: Number(b.getEast().toFixed(5))
+        });
+      }, 300);
+    },
+    zoomend: () => {
+      onZoomChange(map.getZoom());
+    }
+  });
+  return null;
 }
 
 function MapFlyTo({ center, zoom = 14 }) {
@@ -89,19 +137,72 @@ export default function AdminCropMap({
   selectedRecord = null,
   onSelectRecord = () => {},
   onViewRecordDetail = () => {},
+  onViewportChange = null,
   cadastralGeojson = null,
   showCadastral = true,
+  showHeatmap = false,
+  onToggleHeatmap = () => {},
   mapLayer = 'satellite',
   onToggleMapLayer = () => {}
 }) {
   const [mapCenter, setMapCenter] = useState(center);
   const [zoomLevel, setZoomLevel] = useState(13);
+  const [currentZoom, setCurrentZoom] = useState(13);
+  const [cadastralVisible, setCadastralVisible] = useState(showCadastral);
 
   useEffect(() => {
     if (center && center[0] && center[1]) {
       setMapCenter(center);
     }
   }, [center]);
+
+  const validMarkers = useMemo(
+    () => markers.filter(m => m && m.lat && m.lng && !isNaN(m.lat) && !isNaN(m.lng)),
+    [markers]
+  );
+
+  // Spatial grid clustering when zoomed out (< 14) and marker count > 60
+  const clusteredItems = useMemo(() => {
+    if (currentZoom >= 14 || validMarkers.length <= 60) {
+      return validMarkers.map((m) => ({ type: 'marker', data: m }));
+    }
+    const cellDeg = currentZoom <= 10 ? 0.08 : currentZoom <= 12 ? 0.03 : 0.015;
+    const buckets = new Map();
+    for (const m of validMarkers) {
+      const cx = Math.floor(Number(m.lat) / cellDeg);
+      const cy = Math.floor(Number(m.lng) / cellDeg);
+      const key = `${cx}:${cy}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(m);
+    }
+    const items = [];
+    buckets.forEach((group, key) => {
+      if (group.length === 1) {
+        items.push({ type: 'marker', data: group[0] });
+      } else {
+        const avgLat = group.reduce((s, g) => s + Number(g.lat), 0) / group.length;
+        const avgLng = group.reduce((s, g) => s + Number(g.lng), 0) / group.length;
+        const hasHighRisk = group.some((g) => g.priority === 'HIGH' || (g.disease_status && g.disease_status.includes('Detected')));
+        items.push({
+          type: 'cluster',
+          id: key,
+          lat: avgLat,
+          lng: avgLng,
+          count: group.length,
+          hasHighRisk,
+          sample: group[0]
+        });
+      }
+    });
+    return items;
+  }, [validMarkers, currentZoom]);
+
+  const heatmapPoints = useMemo(() => {
+    if (!showHeatmap) return [];
+    return validMarkers.filter(
+      (m) => m.priority === 'HIGH' || m.health_status === 'Critical' || (m.disease_status && m.disease_status.includes('Detected'))
+    ).slice(0, 350);
+  }, [validMarkers, showHeatmap]);
 
   // Handle marker selection
   const handleMarkerClick = (marker) => {
@@ -122,6 +223,12 @@ export default function AdminCropMap({
         style={{ background: '#0f172a' }}
       >
         <MapFlyTo center={mapCenter} zoom={zoomLevel} />
+        {onViewportChange && (
+          <MapViewportTracker
+            onViewportChange={onViewportChange}
+            onZoomChange={setCurrentZoom}
+          />
+        )}
 
         {/* Base Tile Layer */}
         {mapLayer === 'satellite' ? (
@@ -139,7 +246,7 @@ export default function AdminCropMap({
         )}
 
         {/* Optional Cadastral FMB Land Parcel Polygons */}
-        {showCadastral && cadastralGeojson && cadastralGeojson.features && (
+        {cadastralVisible && cadastralGeojson && cadastralGeojson.features && (
           <GeoJSON
             key={JSON.stringify(cadastralGeojson.features.length)}
             data={cadastralGeojson}
@@ -162,8 +269,38 @@ export default function AdminCropMap({
           />
         )}
 
-        {/* Interactive Crop Markers */}
-        {markers.filter(m => m && m.lat && m.lng && !isNaN(m.lat) && !isNaN(m.lng)).map((m) => {
+        {/* Disease & High-Risk GIS Heatmap Overlay */}
+        {showHeatmap && heatmapPoints.map((m) => (
+          <Circle
+            key={`heat-${m.id}`}
+            center={[Number(m.lat), Number(m.lng)]}
+            radius={280}
+            pathOptions={{
+              color: 'transparent',
+              fillColor: m.disease_status && m.disease_status.includes('Detected') ? '#991b1b' : '#ef4444',
+              fillOpacity: 0.28
+            }}
+          />
+        ))}
+
+        {/* Interactive Crop Markers & Spatial Clusters */}
+        {clusteredItems.map((item) => {
+          if (item.type === 'cluster') {
+            return (
+              <Marker
+                key={`cluster-${item.id}`}
+                position={[item.lat, item.lng]}
+                icon={createClusterIcon(item.count, item.hasHighRisk)}
+                eventHandlers={{
+                  click: () => {
+                    setMapCenter([item.lat, item.lng]);
+                    setZoomLevel(Math.min(16, currentZoom + 2));
+                  }
+                }}
+              />
+            );
+          }
+          const m = item.data;
           const isSelected = selectedRecord?.id === m.id;
           return (
             <Marker
@@ -300,10 +437,29 @@ export default function AdminCropMap({
           <span>{mapLayer === 'satellite' ? 'Satellite Imagery' : 'Street Map'}</span>
         </button>
 
-        <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/90 px-3 py-2 flex items-center gap-2 text-xs text-slate-700 font-medium">
-          <span className="w-2.5 h-2.5 rounded-full bg-sky-500 animate-pulse" />
-          <span>Cadastral Boundaries Active</span>
-        </div>
+        <button
+          onClick={() => setCadastralVisible((v) => !v)}
+          className={`backdrop-blur-md rounded-2xl shadow-lg border px-3 py-2 flex items-center gap-2 text-xs font-medium transition-all cursor-pointer ${
+            cadastralVisible
+              ? 'bg-white/95 border-slate-200/90 text-slate-700'
+              : 'bg-slate-800/80 border-slate-700 text-slate-300'
+          }`}
+        >
+          <span className={`w-2.5 h-2.5 rounded-full ${cadastralVisible ? 'bg-sky-500' : 'bg-slate-500'}`} />
+          <span>{cadastralVisible ? 'Cadastral On' : 'Cadastral Off'}</span>
+        </button>
+
+        <button
+          onClick={onToggleHeatmap}
+          className={`backdrop-blur-md rounded-2xl shadow-lg border px-3 py-2 flex items-center gap-2 text-xs font-bold transition-all cursor-pointer ${
+            showHeatmap
+              ? 'bg-rose-600 border-rose-500 text-white'
+              : 'bg-white/95 border-slate-200/90 text-slate-700 hover:bg-rose-50'
+          }`}
+        >
+          <Flame className="w-3.5 h-3.5" />
+          <span>{showHeatmap ? 'Heatmap On' : 'Disease Heatmap'}</span>
+        </button>
 
         {/* Status Color Legend */}
         <div className="hidden lg:flex items-center gap-2.5 bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/90 px-3 py-1.5 text-[11px] font-bold text-slate-700">

@@ -1588,6 +1588,15 @@ If the question is in English, reply in English.`;
     return [];
   },
 
+  async adminGisChat(command, activeFilters = {}, history = []) {
+    const res = await axios.post(
+      `${API_BASE}/admin/gis-chat`,
+      { command, active_filters: activeFilters, history },
+      { timeout: 15000 }
+    );
+    return res.data;
+  },
+
   // ─── AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION ───
   async getCropRecommendations(surveyNumber = '1342', landArea = 1.0, season = null) {
     try {

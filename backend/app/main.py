@@ -360,26 +360,30 @@ def get_crop_monitoring_overview(
     district: Optional[str] = Query(default=None),
     taluk: Optional[str] = Query(default=None),
     village: Optional[str] = Query(default=None),
+    village_code: Optional[str] = Query(default=None),
     crop: Optional[str] = Query(default=None),
     season: Optional[str] = Query(default=None),
     stage: Optional[str] = Query(default=None),
     health: Optional[str] = Query(default=None),
     verification: Optional[str] = Query(default=None),
     disease: Optional[str] = Query(default=None),
-    priority: Optional[str] = Query(default=None)
+    priority: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None)
 ):
     """Calculates summary cards, smart alert counts & chart distributions filtered by geographic and agronomic criteria."""
     return crop_monitoring_service.get_overview_statistics(
         district=district,
         taluk=taluk,
         village=village,
+        village_code=village_code,
         crop=crop,
         season=season,
         stage=stage,
         health=health,
         verification=verification,
         disease=disease,
-        priority=priority
+        priority=priority,
+        search=search
     )
 
 @app.get("/api/admin/crop-monitoring/alerts")
@@ -407,6 +411,7 @@ def get_crop_monitoring_markers(
     district: Optional[str] = Query(default=None),
     taluk: Optional[str] = Query(default=None),
     village: Optional[str] = Query(default=None),
+    village_code: Optional[str] = Query(default=None),
     crop: Optional[str] = Query(default=None),
     season: Optional[str] = Query(default=None),
     stage: Optional[str] = Query(default=None),
@@ -415,6 +420,10 @@ def get_crop_monitoring_markers(
     disease: Optional[str] = Query(default=None),
     priority: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
+    min_lat: Optional[float] = Query(default=None),
+    max_lat: Optional[float] = Query(default=None),
+    min_lng: Optional[float] = Query(default=None),
+    max_lng: Optional[float] = Query(default=None),
     limit: int = Query(default=1500, le=5000)
 ):
     """Returns geo-referenced crop cultivation markers for interactive GIS visualization with status color indicators."""
@@ -422,6 +431,7 @@ def get_crop_monitoring_markers(
         district=district,
         taluk=taluk,
         village=village,
+        village_code=village_code,
         crop=crop,
         season=season,
         stage=stage,
@@ -430,6 +440,10 @@ def get_crop_monitoring_markers(
         disease=disease,
         priority=priority,
         search=search,
+        min_lat=min_lat,
+        max_lat=max_lat,
+        min_lng=min_lng,
+        max_lng=max_lng,
         limit=limit
     )
 
@@ -448,6 +462,7 @@ def get_crop_monitoring_records(
     district: Optional[str] = Query(default=None),
     taluk: Optional[str] = Query(default=None),
     village: Optional[str] = Query(default=None),
+    village_code: Optional[str] = Query(default=None),
     crop: Optional[str] = Query(default=None),
     season: Optional[str] = Query(default=None),
     stage: Optional[str] = Query(default=None),
@@ -465,6 +480,7 @@ def get_crop_monitoring_records(
         district=district,
         taluk=taluk,
         village=village,
+        village_code=village_code,
         crop=crop,
         season=season,
         stage=stage,
@@ -504,6 +520,24 @@ def update_crop_monitoring_record(record_id: str, payload: CropRecordUpdatePaylo
 def get_crop_monitoring_audit_log(limit: int = Query(default=50, le=200)):
     """Returns audit history of administrative adjustments and verifications."""
     return {"audit_log": crop_monitoring_service.get_audit_logs(limit=limit)}
+
+from app.services.gis_voice_agent import gis_voice_agent
+
+class GISChatRequest(BaseModel):
+    command: str
+    active_filters: Optional[Dict[str, str]] = None
+    history: Optional[List[Dict[str, str]]] = None
+
+@app.post("/api/admin/gis-chat")
+def admin_gis_voice_chat(payload: GISChatRequest):
+    """Interprets natural-language officer voice/text commands into validated GIS filter actions."""
+    if not payload.command or not payload.command.strip():
+        raise HTTPException(status_code=400, detail="Command text cannot be empty.")
+    return gis_voice_agent.handle_command(
+        command=payload.command.strip(),
+        active_filters=payload.active_filters,
+        history=payload.history
+    )
 
 # ─────────────────────────────────────────────────────────────
 # AI-POWERED SEASONAL CROP RECOMMENDATION & PROFIT PREDICTION APIS

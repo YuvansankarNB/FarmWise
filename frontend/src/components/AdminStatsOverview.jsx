@@ -72,6 +72,8 @@ export default function AdminStatsOverview({ overviewData = {} }) {
   const districtData = charts.district_crop_distribution || [];
   const healthData = charts.health_status_distribution || [];
   const seasonData = charts.season_distribution || [];
+  const diseaseData = charts.disease_distribution || [];
+  const villageHealthData = charts.village_health_comparison || [];
 
   return (
     <div className="space-y-6">
@@ -214,6 +216,94 @@ export default function AdminStatsOverview({ overviewData = {} }) {
                   formatter={(val) => <span className="text-xs font-medium text-slate-700">{val}</span>}
                 />
               </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Disease Distribution & Village-wise Crop Health Comparison */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Chart 3: Disease Distribution */}
+        <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-800 flex items-center justify-center font-bold">
+                <AlertTriangle className="w-4 h-4 text-rose-700" />
+              </div>
+              <div>
+                <h4 className="font-bold text-slate-900 text-sm">Disease Distribution</h4>
+                <p className="text-xs text-slate-500">Pathogen & pest detection status</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={diseaseData}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={55}
+                  outerRadius={82}
+                  paddingAngle={4}
+                  dataKey="count"
+                  nameKey="disease"
+                >
+                  {diseaseData.map((entry, index) => (
+                    <Cell key={`disease-cell-${index}`} fill={entry.color || '#991b1b'} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (active && payload && payload.length) {
+                      const d = payload[0].payload;
+                      return (
+                        <div className="bg-slate-900 text-white text-xs p-2 rounded-xl shadow-lg border border-slate-700">
+                          <p className="font-bold">{d.disease}</p>
+                          <p className="text-rose-300 font-mono mt-0.5">{d.count.toLocaleString()} parcels</p>
+                        </div>
+                      );
+                    }
+                    return null;
+                  }}
+                />
+                <Legend
+                  verticalAlign="bottom"
+                  height={36}
+                  iconType="circle"
+                  formatter={(val) => <span className="text-[11px] font-medium text-slate-700">{val}</span>}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Chart 4: Village-wise Crop Health Comparison */}
+        <div className="lg:col-span-2 bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center font-bold">
+                <TrendingUp className="w-4 h-4 text-sky-700" />
+              </div>
+              <div>
+                <h4 className="font-bold text-slate-900 text-sm">Village-wise Crop Health Comparison</h4>
+                <p className="text-xs text-slate-500">Healthy vs Moderate vs Critical & Disease parcels per village</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={villageHealthData} margin={{ top: 10, right: 16, left: 0, bottom: 20 }}>
+                <XAxis dataKey="village" tick={{ fontSize: 11, fill: '#475569' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Bar dataKey="Healthy" stackId="a" fill="#16a34a" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="Moderate" stackId="a" fill="#eab308" radius={[0, 0, 0, 0]} />
+                <Bar dataKey="Critical" stackId="a" fill="#ef4444" radius={[4, 4, 0, 0]} />
+              </BarChart>
             </ResponsiveContainer>
           </div>
         </div>

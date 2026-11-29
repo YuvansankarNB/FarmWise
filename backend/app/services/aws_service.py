@@ -9,7 +9,9 @@ class AWSService:
     def __init__(self):
         self.bucket_name = settings.S3_BUCKET_NAME
         self.region = settings.AWS_REGION
+        self.parcels_table_name = os.getenv("DYNAMODB_PARCELS_TABLE", "fai-tce-team06-parcels")
         self._s3_client = None
+        self._dynamodb = None
         self._init_client()
 
     def _init_client(self):
@@ -22,10 +24,12 @@ class AWSService:
                     region_name=self.region
                 )
                 self._s3_client = session.client('s3')
-                print("[INFO] AWS S3 client initialized with ap-south-1 credentials.")
+                self._dynamodb = session.resource('dynamodb')
+                print("[INFO] AWS S3 & DynamoDB clients initialized with ap-south-1 credentials.")
         except Exception as e:
             print(f"[WARN] AWS Client init warning: {e}")
             self._s3_client = None
+            self._dynamodb = None
 
     def upload_image(self, file_path: str, object_name: Optional[str] = None) -> Optional[str]:
         """Uploads image to S3 bucket with proper MIME ContentType or falls back to local storage."""
@@ -126,5 +130,37 @@ class AWSService:
             return {"status": "available", "models": allowed_models}
         except Exception as e:
             return {"status": "session_expired_or_restricted", "error": str(e)}
+
+    def query_parcels_by_index(
+        self,
+        index_name: str,
+        key_name: str,
+        key_value: Any,
+        limit: int = 500
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Executes an indexed DynamoDB Query (never a full-table scan) using GSIs
+        such as village_code-index, district-index, or survey_number-index.
+        Returns None when DynamoDB is not configured so callers fall back to local indexed memory.
+        """
+        if not self._dynamodb:
+            return None
+        try:
+            from boto3.dynamodb.conditions import Key
+            table = self._dynamodb.Table(self.parcels_table_name)
+            resp = table.query(
+                IndexName=index_name,
+                KeyConditionExpression=Key(key_name).eq(key_value),
+                Limit=limit
+            )
+            return {
+                "source": "dynamodb",
+                "table": self.parcels_table_name,
+                "index": index_name,
+                "items": resp.get("Items", [])
+            }
+        except Exception as e:
+            print(f"[WARN] DynamoDB indexed query fallback ({index_name}): {e}")
+            return None
 
 aws_service = AWSService()
