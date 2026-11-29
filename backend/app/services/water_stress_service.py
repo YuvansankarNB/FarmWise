@@ -1,4 +1,5 @@
 import json
+import math
 import requests
 import time
 from datetime import datetime, timezone
@@ -7,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from app.db.database import db
 from app.services.soil_service import soil_service
 from app.services.crop_health_monitor_service import crop_health_monitor_service
+from app.services.weather_service import weather_service
 
 
 # FAO-56 / TNAU reference Crop Coefficients (Kc) by crop & growth stage
@@ -72,11 +74,12 @@ class WaterStressService:
             except Exception:
                 pass
 
+        headers = {"User-Agent": "FarmWise-AI-Platform/1.0 (Agriculture-Intelligence; Contact: admin@farmwise.ai)"}
         for attempt in range(2):
             try:
                 resp = requests.get(
                     "https://api.open-meteo.com/v1/forecast",
-                    headers={"User-Agent": "FarmWise-AI/1.0"},
+                    headers=headers,
                     params={
                         "latitude": round(float(lat), 4),
                         "longitude": round(float(lon), 4),
@@ -86,10 +89,11 @@ class WaterStressService:
                         "forecast_days": 7,
                         "timezone": "auto",
                     },
-                    timeout=10.0,
+                    timeout=15.0,
                 )
                 if resp.status_code != 200:
-                    time.sleep(0.5)
+                    print(f"[WARN] Open-Meteo water telemetry HTTP {resp.status_code} on attempt {attempt+1}")
+                    time.sleep(0.8 * (attempt + 1))
                     continue
                 data = resp.json()
                 daily = data.get("daily", {})
@@ -104,6 +108,8 @@ class WaterStressService:
                 forecast_7d_rain = round(sum(float(x or 0) for x in precips[past_count:]), 2)
 
                 valid_et0 = [float(x) for x in et0s[:past_count] if x is not None]
+                if not valid_et0:
+                    valid_et0 = [float(x) for x in et0s if x is not None]
                 mean_et0 = round(sum(valid_et0) / len(valid_et0), 2) if valid_et0 else None
                 recent_et0_7d = round(sum(float(x or 0) for x in et0s[max(0, past_count - 7):past_count]), 2)
 
@@ -135,7 +141,105 @@ class WaterStressService:
                 return result
             except Exception as e:
                 print(f"[WARN] Open-Meteo water telemetry attempt {attempt+1} error: {e}")
-                time.sleep(0.5)
+                time.sleep(0.8 * (attempt + 1))
+
+        # Fallback 1: Lighter Open-Meteo forecast-only request (no past_days archive query)
+        try:
+            resp = requests.get(
+                "https://api.open-meteo.com/v1/forecast",
+                headers=headers,
+                params={
+                    "latitude": round(float(lat), 4),
+                    "longitude": round(float(lon), 4),
+                    "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation",
+                    "daily": "precipitation_sum,et0_fao_evapotranspiration,temperature_2m_max,temperature_2m_min",
+                    "forecast_days": 7,
+                    "timezone": "auto",
+                },
+                timeout=12.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                daily = data.get("daily", {})
+                times = daily.get("time", [])
+                precips = daily.get("precipitation_sum", [])
+                et0s = daily.get("et0_fao_evapotranspiration", [])
+                tmax = daily.get("temperature_2m_max", [])
+                valid_et0 = [float(x) for x in et0s if x is not None]
+                mean_et0 = round(sum(valid_et0) / len(valid_et0), 2) if valid_et0 else None
+                forecast_7d_rain = round(sum(float(x or 0) for x in precips), 2)
+                cur = data.get("current", {})
+                result = {
+                    "available": True,
+                    "source": "Open-Meteo Forecast API (Live)",
+                    "temperature_c": cur.get("temperature_2m"),
+                    "humidity_pct": cur.get("relative_humidity_2m"),
+                    "wind_speed_kmh": cur.get("wind_speed_10m"),
+                    "recent_7d_rainfall_mm": float(cur.get("precipitation") or 0.0),
+                    "recent_14d_rainfall_mm": float(cur.get("precipitation") or 0.0),
+                    "forecast_7d_rainfall_mm": forecast_7d_rain,
+                    "mean_daily_et0_mm": mean_et0,
+                    "recent_7d_et0_mm": round(mean_et0 * 7.0, 2) if mean_et0 is not None else None,
+                    "max_temp_7d_c": max([float(x) for x in tmax if x is not None], default=None),
+                    "daily_series": [
+                        {
+                            "date": times[i],
+                            "rain_mm": precips[i] if i < len(precips) else 0.0,
+                            "et0_mm": et0s[i] if i < len(et0s) else None,
+                        }
+                        for i in range(len(times))
+                    ],
+                    "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                }
+                cls._water_cache[cell_key] = result
+                cls._save_cache()
+                return result
+        except Exception as e:
+            print(f"[WARN] Open-Meteo forecast-only fallback error: {e}")
+
+        # Fallback 2: Use live WeatherService + FAO-56 Hargreaves-Samani ET0 estimation
+        try:
+            w = weather_service.get_weather(lat, lon)
+            if w and w.forecast_7d:
+                doy = datetime.now(timezone.utc).timetuple().tm_yday
+                lat_rad = math.radians(float(lat))
+                dr = 1.0 + 0.033 * math.cos(2.0 * math.pi * doy / 365.0)
+                delta = 0.409 * math.sin(2.0 * math.pi * doy / 365.0 - 1.39)
+                ws = math.acos(max(-1.0, min(1.0, -math.tan(lat_rad) * math.tan(delta))))
+                ra_mj = (24.0 * 60.0 / math.pi) * 0.0820 * dr * (
+                    ws * math.sin(lat_rad) * math.sin(delta) + math.cos(lat_rad) * math.cos(delta) * math.sin(ws)
+                )
+                ra_mm = ra_mj * 0.408
+                daily_et0s: List[float] = []
+                series = []
+                for day in w.forecast_7d:
+                    tdiff = max(0.5, float(day.max_temp) - float(day.min_temp))
+                    tmean = (float(day.max_temp) + float(day.min_temp)) / 2.0
+                    et0_d = round(0.0023 * (tmean + 17.8) * math.sqrt(tdiff) * ra_mm, 2)
+                    daily_et0s.append(et0_d)
+                    series.append({"date": day.date, "rain_mm": float(day.rain_mm or 0.0), "et0_mm": et0_d})
+                mean_et0 = round(sum(daily_et0s) / len(daily_et0s), 2) if daily_et0s else 4.5
+                forecast_7d_rain = round(sum(float(d.rain_mm or 0.0) for d in w.forecast_7d), 2)
+                result = {
+                    "available": True,
+                    "source": "Open-Meteo Live Weather + FAO-56 Hargreaves ET0",
+                    "temperature_c": float(w.temperature),
+                    "humidity_pct": int(w.humidity),
+                    "wind_speed_kmh": float(w.wind_speed),
+                    "recent_7d_rainfall_mm": float(w.precipitation_mm or 0.0),
+                    "recent_14d_rainfall_mm": float(w.precipitation_mm or 0.0),
+                    "forecast_7d_rainfall_mm": forecast_7d_rain,
+                    "mean_daily_et0_mm": mean_et0,
+                    "recent_7d_et0_mm": round(mean_et0 * 7.0, 2),
+                    "max_temp_7d_c": max(float(d.max_temp) for d in w.forecast_7d),
+                    "daily_series": series,
+                    "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                }
+                cls._water_cache[cell_key] = result
+                cls._save_cache()
+                return result
+        except Exception as e:
+            print(f"[WARN] WeatherService Hargreaves ET0 fallback error: {e}")
 
         if cached_entry:
             fallback = dict(cached_entry)
