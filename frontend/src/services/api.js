@@ -1858,5 +1858,38 @@ If the question is in English, reply in English.`;
       ],
       sample_farmer_recommendations: []
     };
+  },
+
+  // ─── SMART MANDI PRICE & ROAD TRANSPORT OPTIMIZER ("Where Should I Sell?") ───
+  async getVerifiedMandis(district = null) {
+    try {
+      const params = new URLSearchParams();
+      if (district) params.append('district', district);
+      const res = await axios.get(`${API_BASE}/market/mandis?${params.toString()}`, { timeout: 10000 });
+      return res.data;
+    } catch (e) {
+      console.warn("Failed fetching verified mandis:", e);
+      return null;
+    }
+  },
+
+  async getMandiRecommendations(payload) {
+    const res = await axios.post(`${API_BASE}/market/recommendations`, payload, { timeout: 35000 });
+    return res.data;
+  },
+
+  async getMandiPriceHistory(crop, district = 'Tenkasi', limit = 20) {
+    try {
+      const params = new URLSearchParams({ crop, district, limit: String(limit) });
+      const res = await axios.get(`${API_BASE}/market/price-history?${params.toString()}`, { timeout: 15000 });
+      return res.data;
+    } catch (e) {
+      return { status: 'unavailable', history: [] };
+    }
+  },
+
+  async registerTransportShare(payload) {
+    const res = await axios.post(`${API_BASE}/market/transport-sharing`, payload, { timeout: 10000 });
+    return res.data;
   }
 };

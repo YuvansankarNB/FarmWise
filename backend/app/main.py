@@ -815,6 +815,202 @@ def get_s3_storage(bucket: Optional[str] = None):
     """Returns the list of files stored in AWS S3 with temporary viewing links."""
     return aws_service.list_storage_objects(bucket_name=bucket)
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SMART MANDI PRICE & ROAD TRANSPORT OPTIMIZER ("Where Should I Sell?")
+# ─────────────────────────────────────────────────────────────────────────────
+from pydantic import BaseModel, Field
+from app.services.mandi_directory import VERIFIED_TN_MANDIS, get_mandi_by_id
+from app.services.mandi_price_service import mandi_price_service
+from app.services.osrm_routing_service import osrm_routing_service
+from app.services.mandi_optimizer_service import mandi_optimizer_service, VEHICLE_RATE_DEFAULTS
+
+
+class MandiRecommendationRequest(BaseModel):
+    crop_name: str
+    quantity_quintals: float = Field(..., gt=0)
+    origin_lat: float
+    origin_lon: float
+    survey_number: Optional[str] = None
+    farmer_district: Optional[str] = None
+    variety: Optional[str] = None
+    grade: Optional[str] = None
+    vehicle_type: str = "mini_truck"
+    transport_mode: str = "distance_rate"  # "distance_rate" | "quotation"
+    total_quotation_inr: Optional[float] = None
+    rate_per_km: Optional[float] = None
+    fixed_charges_inr: Optional[float] = None
+    include_return_journey: bool = True
+    loading_unloading_inr: float = 0.0
+    other_expenses_inr: float = 0.0
+    search_radius_km: float = 120.0
+    manual_prices: Optional[Dict[str, float]] = None
+    include_route_geometry: bool = True
+
+
+class TransportEstimateRequest(BaseModel):
+    origin_lat: float
+    origin_lon: float
+    dest_lat: float
+    dest_lon: float
+    vehicle_type: str = "mini_truck"
+    transport_mode: str = "distance_rate"
+    total_quotation_inr: Optional[float] = None
+    rate_per_km: Optional[float] = None
+    fixed_charges_inr: Optional[float] = None
+    include_return_journey: bool = True
+    loading_unloading_inr: float = 0.0
+    weighbridge_fee_inr: float = 60.0
+    market_fee_inr: float = 0.0
+    other_expenses_inr: float = 0.0
+
+
+class TransportShareRequest(BaseModel):
+    survey_number: str
+    district: str
+    crop_name: str
+    quantity_quintals: float = Field(..., gt=0)
+    destination_mandi_id: str
+    vehicle_type: str = "mini_truck"
+    preferred_date: str
+    consent_to_share: bool = False
+
+
+@app.get("/api/market/mandis")
+def list_verified_mandis(district: Optional[str] = None):
+    """Returns verified Tamil Nadu APMC mandis with coordinates and vehicle rate presets."""
+    mandis = VERIFIED_TN_MANDIS
+    if district:
+        d_low = district.strip().lower()
+        filtered = [m for m in mandis if m["district"].lower() == d_low or m["ceda_district_name"].lower() == d_low]
+        if filtered:
+            mandis = filtered
+    return {
+        "status": "success",
+        "count": len(mandis),
+        "mandis": mandis,
+        "vehicle_presets": VEHICLE_RATE_DEFAULTS,
+    }
+
+
+@app.get("/api/market/live-prices")
+def get_live_ceda_mandi_prices(
+    crop: str = Query(...),
+    district: Optional[str] = Query(default=None),
+    variety: Optional[str] = Query(default=None),
+    grade: Optional[str] = Query(default=None),
+):
+    """Retrieves normalized Agmarknet-compatible prices from CEDA Ashoka AgMarkNet API."""
+    return mandi_price_service.get_mandi_prices_for_crop(
+        crop_name=crop,
+        district=district,
+        variety=variety,
+        grade=grade,
+    )
+
+
+@app.post("/api/market/recommendations")
+def post_mandi_recommendations(req: MandiRecommendationRequest):
+    """Ranks best 3-5 mandis by estimated net realization after OSRM road transport & expenses."""
+    return mandi_optimizer_service.recommend_mandis(
+        crop_name=req.crop_name,
+        quantity_quintals=req.quantity_quintals,
+        origin_lat=req.origin_lat,
+        origin_lon=req.origin_lon,
+        survey_number=req.survey_number,
+        farmer_district=req.farmer_district,
+        variety=req.variety,
+        grade=req.grade,
+        vehicle_type=req.vehicle_type,
+        transport_mode=req.transport_mode,
+        total_quotation_inr=req.total_quotation_inr,
+        rate_per_km=req.rate_per_km,
+        fixed_charges_inr=req.fixed_charges_inr,
+        include_return_journey=req.include_return_journey,
+        loading_unloading_inr=req.loading_unloading_inr,
+        other_expenses_inr=req.other_expenses_inr,
+        search_radius_km=req.search_radius_km,
+        manual_prices=req.manual_prices,
+        include_route_geometry=req.include_route_geometry,
+    )
+
+
+@app.get("/api/market/price-history")
+def get_mandi_price_history(
+    crop: str = Query(...),
+    district: str = Query(default="Tenkasi"),
+    limit: int = Query(default=30, ge=1, le=90),
+):
+    """Returns recent historical modal prices from CEDA Ashoka AgMarkNet API."""
+    return mandi_price_service.get_price_history(crop_name=crop, district=district, limit=limit)
+
+
+@app.post("/api/market/transport-estimate")
+def post_transport_estimate(req: TransportEstimateRequest):
+    """Calculates OSRM road route and vehicle-specific transport expense estimate."""
+    route = osrm_routing_service.get_driving_route(
+        origin_lat=req.origin_lat,
+        origin_lon=req.origin_lon,
+        dest_lat=req.dest_lat,
+        dest_lon=req.dest_lon,
+        include_geometry=False,
+    )
+    cost = mandi_optimizer_service.calculate_transport_cost(
+        road_distance_km=route.get("road_distance_km"),
+        vehicle_type=req.vehicle_type,
+        transport_mode=req.transport_mode,
+        total_quotation_inr=req.total_quotation_inr,
+        rate_per_km=req.rate_per_km,
+        fixed_charges_inr=req.fixed_charges_inr,
+        include_return_journey=req.include_return_journey,
+        loading_unloading_inr=req.loading_unloading_inr,
+        weighbridge_fee_inr=req.weighbridge_fee_inr,
+        market_fee_inr=req.market_fee_inr,
+        other_expenses_inr=req.other_expenses_inr,
+    )
+    return {"route": route, "transport_estimate": cost}
+
+
+@app.get("/api/market/route")
+def get_osrm_mandi_route(
+    origin_lat: float = Query(...),
+    origin_lon: float = Query(...),
+    dest_lat: Optional[float] = Query(default=None),
+    dest_lon: Optional[float] = Query(default=None),
+    mandi_id: Optional[str] = Query(default=None),
+):
+    """Returns OSRM road distance, duration, and Leaflet polyline geometry."""
+    if mandi_id and (dest_lat is None or dest_lon is None):
+        m = get_mandi_by_id(mandi_id)
+        if not m:
+            raise HTTPException(status_code=404, detail=f"Mandi '{mandi_id}' not found.")
+        dest_lat, dest_lon = m["latitude"], m["longitude"]
+    if dest_lat is None or dest_lon is None:
+        raise HTTPException(status_code=400, detail="Provide dest_lat/dest_lon or mandi_id.")
+    return osrm_routing_service.get_driving_route(
+        origin_lat=origin_lat,
+        origin_lon=origin_lon,
+        dest_lat=dest_lat,
+        dest_lon=dest_lon,
+        include_geometry=True,
+    )
+
+
+@app.post("/api/market/transport-sharing")
+def post_transport_sharing(req: TransportShareRequest):
+    """Voluntary farmer transport-sharing pool (privacy-preserving, consent-gated)."""
+    return mandi_optimizer_service.register_transport_share(
+        survey_number=req.survey_number,
+        district=req.district,
+        crop_name=req.crop_name,
+        quantity_quintals=req.quantity_quintals,
+        destination_mandi_id=req.destination_mandi_id,
+        vehicle_type=req.vehicle_type,
+        preferred_date=req.preferred_date,
+        consent_to_share=req.consent_to_share,
+    )
+
+
 # Mount Frontend static build if present
 frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 if frontend_dist.exists():

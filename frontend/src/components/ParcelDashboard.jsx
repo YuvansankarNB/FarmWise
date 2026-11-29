@@ -9,6 +9,7 @@ import SmartCropRecommendations from './SmartCropRecommendations';
 import DecisionTraceModal from './DecisionTraceModal';
 import PrintableTraceReport from './PrintableTraceReport';
 import SatelliteWaterIntelligence from './SatelliteWaterIntelligence';
+import WhereShouldISell from './WhereShouldISell';
 import { translations, tCrop, tStage, tStatus } from '../utils/translations';
 import { api, getMediaUrl, getCropSampleFallback } from '../services/api';
 
@@ -256,6 +257,11 @@ export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch
         {/* ─── SATELLITE CROP HEALTH & SMART WATER INTELLIGENCE ─── */}
         <div id="satellite-water-intelligence" className="scroll-mt-6">
           <SatelliteWaterIntelligence parcel={parcel} lang={lang} />
+        </div>
+
+        {/* ─── WHERE SHOULD I SELL? (SMART MANDI & ROAD TRANSPORT OPTIMIZER) ─── */}
+        <div id="where-should-i-sell" className="scroll-mt-6">
+          <WhereShouldISell parcel={parcel} lang={lang} />
         </div>
 
         {/* Full-width Advisory & Nutrient Schedule Section */}
