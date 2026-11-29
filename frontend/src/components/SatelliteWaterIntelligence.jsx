@@ -52,7 +52,7 @@ export default function SatelliteWaterIntelligence({ parcel, lang = 'en' }) {
                 {lang === 'ta' ? 'செயற்கைக்கோள் பயிர் ஆரோக்கியம்' : 'Satellite Crop Health Monitor'}
               </h3>
               <p className="text-xs text-slate-500">
-                Copernicus Sentinel-2 L2A (NDVI / NDMI) • Survey #{parcel.survey_number}
+                Microsoft Planetary Computer • Sentinel-2 L2A (NDVI / NDMI) • Survey #{parcel.survey_number}
               </p>
             </div>
           </div>
@@ -77,30 +77,42 @@ export default function SatelliteWaterIntelligence({ parcel, lang = 'en' }) {
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-100">
                 <span className="text-[10px] uppercase font-bold text-indigo-700 block">Current NDVI</span>
                 <span className="text-lg font-black text-indigo-950 font-mono">{sat.current_observation.mean_ndvi}</span>
+              </div>
+              <div className="p-3 rounded-2xl bg-sky-50 border border-sky-100">
+                <span className="text-[10px] uppercase font-bold text-sky-700 block">Current NDMI</span>
+                <span className="text-lg font-black text-sky-950 font-mono">{sat.current_observation.mean_ndmi ?? 'N/A'}</span>
               </div>
               <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
                 <span className="text-[10px] uppercase font-bold text-slate-500 block">Health Status</span>
                 <span className="text-xs font-bold text-slate-900">{sat.health_classification}</span>
               </div>
               <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">Cloud / Date</span>
+                <span className="text-[10px] uppercase font-bold text-slate-500 block">Cloud / Valid</span>
                 <span className="text-xs font-mono text-slate-800">
-                  {sat.current_observation.cloud_coverage_pct}% • {sat.current_observation.observation_date}
+                  {sat.current_observation.cloud_coverage_pct}% • {sat.current_observation.valid_pixel_pct ?? 100}%
                 </span>
+                <span className="text-[10px] text-slate-400 block">{sat.current_observation.observation_date}</span>
               </div>
             </div>
+            {sat.comparison?.trend && sat.comparison.trend !== 'Insufficient Satellite Data' && (
+              <p className="text-xs text-slate-600">
+                Historical Trend: <b className="text-slate-900">{sat.comparison.trend}</b>
+                {sat.comparison.ndvi_change != null ? ` (${sat.comparison.ndvi_change >= 0 ? '+' : ''}${sat.comparison.ndvi_change})` : ''}
+              </p>
+            )}
             {sat.history?.length > 0 && (
               <div className="h-44 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={[...sat.history].reverse()}>
                     <XAxis dataKey="observation_date" tick={{ fontSize: 10 }} />
-                    <YAxis domain={[0, 1]} tick={{ fontSize: 10 }} />
+                    <YAxis domain={[-0.2, 1]} tick={{ fontSize: 10 }} />
                     <Tooltip />
-                    <Line type="monotone" dataKey="mean_ndvi" stroke="#4f46e5" strokeWidth={2} dot={{ r: 3 }} />
+                    <Line type="monotone" dataKey="mean_ndvi" name="NDVI" stroke="#4f46e5" strokeWidth={2} dot={{ r: 3 }} />
+                    <Line type="monotone" dataKey="mean_ndmi" name="NDMI" stroke="#0284c7" strokeWidth={2} dot={{ r: 3 }} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>

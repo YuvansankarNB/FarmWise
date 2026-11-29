@@ -98,11 +98,12 @@ class CropHealthMonitorService:
 
     def get_health_map(self, district: Optional[str] = None, limit: int = 100) -> Dict[str, Any]:
         from app.services.crop_monitoring_service import crop_monitoring_service
+        from app.services.planetary_computer_service import planetary_computer_service
         records = crop_monitoring_service.filter_records(district=district)[:limit]
         items = []
         for r in records:
             s_no = r["survey_number"]
-            cached = satellite_data_service._cache.get(s_no, [])
+            cached = planetary_computer_service._cache.get(s_no) or satellite_data_service._cache.get(s_no, [])
             latest = cached[0] if cached else None
             items.append({
                 "survey_number": s_no,
@@ -112,12 +113,13 @@ class CropHealthMonitorService:
                 "lat": r["latitude"],
                 "lng": r["longitude"],
                 "latest_ndvi": latest["mean_ndvi"] if latest else None,
+                "latest_ndmi": latest.get("mean_ndmi") if latest else None,
                 "observation_date": latest["observation_date"] if latest else None,
                 "health_classification": latest["health_classification"] if latest else "Insufficient Satellite Data",
             })
         return {
             "total": len(items),
-            "sentinel_configured": satellite_data_service.is_configured(),
+            "provider": "Microsoft Planetary Computer (Sentinel-2 L2A)",
             "items": items,
         }
 

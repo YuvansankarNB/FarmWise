@@ -13,6 +13,7 @@ from shapely.ops import transform as shapely_transform
 from app.db.database import db
 from app.services.aws_service import aws_service
 from app.services.vegetation_index_service import classify_vegetation_health
+from app.services.planetary_computer_service import planetary_computer_service
 
 
 class SatelliteDataService:
@@ -117,47 +118,12 @@ class SatelliteDataService:
         days_back: int = 30,
         max_cloud_pct: float = 40.0,
     ) -> Dict[str, Any]:
-        db.load_data()
-        parcel = db.get_parcel(parcel_id)
-        if not parcel:
-            return {
-                "status": "not_found",
-                "parcel_id": parcel_id,
-                "message": f"Parcel '{parcel_id}' not found in FarmWise database.",
-                "observations": [],
-            }
-
-        area_sqm = self._parcel_projected_area_sqm(parcel)
-        cached_list = self._cache.get(str(parcel_id), [])
-
-        if not self.is_configured():
-            if cached_list:
-                return {
-                    "status": "cached",
-                    "parcel_id": str(parcel_id),
-                    "survey_number": parcel.survey_number,
-                    "village": parcel.village_name,
-                    "district": parcel.district,
-                    "crop_name": parcel.recorded_crop,
-                    "parcel_area_sqm": area_sqm,
-                    "source": "Copernicus Sentinel-2 L2A (Cached)",
-                    "data_freshness": "cached",
-                    "observations": cached_list,
-                }
-            return {
-                "status": "unavailable",
-                "parcel_id": str(parcel_id),
-                "survey_number": parcel.survey_number,
-                "village": parcel.village_name,
-                "district": parcel.district,
-                "crop_name": parcel.recorded_crop,
-                "parcel_area_sqm": area_sqm,
-                "source": "Copernicus Data Space Ecosystem (Sentinel-2 L2A)",
-                "data_freshness": "unavailable",
-                "requires_configuration": True,
-                "message": "Satellite data currently unavailable. Configure COPERNICUS_CLIENT_ID and COPERNICUS_CLIENT_SECRET to retrieve live Sentinel-2 observations.",
-                "observations": [],
-            }
+        # Primary: Microsoft Planetary Computer public STAC API (no Copernicus credentials required)
+        return planetary_computer_service.fetch_parcel_observations(
+            parcel_id=parcel_id,
+            days_back=days_back,
+            max_cloud_pct=max_cloud_pct,
+        )
 
         token = self._get_access_token()
         if not token:
