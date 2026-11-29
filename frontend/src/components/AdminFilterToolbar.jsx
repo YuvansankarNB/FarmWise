@@ -3,7 +3,6 @@ import { Filter, RotateCcw, Search, Sparkles, MapPin, Layers } from 'lucide-reac
 
 export default function AdminFilterToolbar({
   filterOptions = {},
-  allDistricts = [],
   selectedFilters = {},
   onFilterChange = () => {},
   onResetFilters = () => {},
@@ -107,11 +106,9 @@ export default function AdminFilterToolbar({
             onChange={handleDistrictSelect}
             className="w-full py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
           >
-            <option value="ALL">All Districts (38 TN)</option>
-            {(allDistricts.length > 0 ? allDistricts : districts.map((d) => ({ district: d, has_internal_dataset: true }))).map((dObj) => (
-              <option key={dObj.district} value={dObj.district}>
-                {dObj.district} {dObj.has_internal_dataset ? '★' : '(External)'}
-              </option>
+            <option value="ALL">All Districts (Tenkasi &amp; Thoothukudi)</option>
+            {districts.map((d) => (
+              <option key={d} value={d}>{d}</option>
             ))}
           </select>
         </div>
